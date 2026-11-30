@@ -1,0 +1,66 @@
+require "./spec_helper"
+
+describe Garnet::CLI::NativeBuilder do
+  it "finds the input directory of common postinstall commands" do
+    input = ->(command : String) { Garnet::CLI::NativeBuilder.input_dir(command, "/s") }
+    input.call("make -C native").should eq "/s/native"
+    input.call("cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/build").should eq "/s/native"
+    input.call("cd src/lib_stb_image/ext && make").should eq "/s/src/lib_stb_image/ext"
+    input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq "/s/native"
+    input.call("cargo build --manifest-path=rust/Cargo.toml").should eq "/s/rust"
+    input.call("./configure && make").should eq "/s"
+  end
+
+  it "plans a step for each shard with a postinstall, in graph order" do
+    with_tree({
+      "cli/shard.yml" => shard_yml("garnet-cli"),
+      "a/shard.yml"   => shard_yml("a", postinstall: "make -C native"),
+      "b/shard.yml"   => shard_yml("b", {"a" => "path: ../a"}),
+      "c/shard.yml"   => shard_yml("c", {"b" => "path: ../b"}, postinstall: "make -C shaders"),
+    }) do |root|
+      workspace = Garnet::CLI::Workspace.new(root)
+      graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["c"]])
+      steps = Garnet::CLI::NativeBuilder.plan(graph.shards)
+      steps.map(&.shard).should eq ["a", "c"]
+      steps.map(&.input).should eq [File.join(root, "a/native"), File.join(root, "c/shaders")]
+    end
+  end
+
+  it "fingerprints paths, sizes and times, ignoring .git" do
+    with_tree({"native/a.c" => "int a;", "native/.git/HEAD" => "x"}) do |root|
+      dir = File.join(root, "native")
+      first = Garnet::CLI::NativeBuilder.fingerprint(dir)
+      File.write(File.join(dir, ".git", "HEAD"), "changed")
+      Garnet::CLI::NativeBuilder.fingerprint(dir).should eq first
+      File.write(File.join(dir, "a.c"), "int ab;")
+      Garnet::CLI::NativeBuilder.fingerprint(dir).should_not eq first
+      Garnet::CLI::NativeBuilder.fingerprint(File.join(root, "missing")).should eq Garnet::CLI::NativeBuilder.fingerprint(File.join(root, "missing2"))
+    end
+  end
+
+  it "runs stale steps once and again when inputs change" do
+    with_tree({"lib/native/input.txt" => "1"}) do |root|
+      shard = File.join(root, "lib")
+      step = Garnet::CLI::NativeStep.new("demo", shard, "echo built >> native/log.txt", File.join(shard, "native"))
+      log = IO::Memory.new
+      builder = Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), log)
+      builder.build([step]).size.should eq 1
+      builder.stale?(step).should be_false
+      builder.build([step]).should be_empty
+      File.write(File.join(shard, "native/input.txt"), "22")
+      builder.stale?(step).should be_true
+      builder.build([step]).size.should eq 1
+      File.read(File.join(shard, "native/log.txt")).lines.size.should eq 2
+      Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), log, force: true).stale?(step).should be_true
+    end
+  end
+
+  it "reports a failing step and records no stamp" do
+    with_tree({"s/native/x" => ""}) do |root|
+      step = Garnet::CLI::NativeStep.new("bad", File.join(root, "s"), "exit 3", File.join(root, "s/native"))
+      builder = Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), IO::Memory.new)
+      expect_raises(Garnet::CLI::Error, /Native build for bad failed/) { builder.build([step]) }
+      builder.stale?(step).should be_true
+    end
+  end
+end

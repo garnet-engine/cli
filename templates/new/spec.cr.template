@@ -1,0 +1,19 @@
+require "spec"
+require "garnet-engine/default_plugins"
+require "../src/__FILE__"
+
+describe __MODULE__ do
+  it "loads the starter scene and triggers the welcome handler" do
+    world = Garnet::World.new
+    world.add_plugins(
+      Garnet::DefaultPlugins.headless(project_dir: File.expand_path("..", __DIR__)) do |registry|
+        registry.register_all(__MODULE__)
+      end
+    )
+    world.add_plugin(__MODULE__::GamePlugin.new)
+    world.frame(1_f32 / 60_f32)
+
+    log = world.resource(__MODULE__::GreetingLog)
+    log.messages.should eq(["Welcome to __NAME__!"])
+  end
+end

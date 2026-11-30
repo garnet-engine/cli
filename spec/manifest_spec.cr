@@ -1,0 +1,44 @@
+require "./spec_helper"
+
+describe Garnet::CLI::ShardManifest do
+  it "reads identity, dependencies and the postinstall build" do
+    manifest = Garnet::CLI::ShardManifest.parse(<<-YAML, "/work/stb")
+      name: garnet-graphics-stb
+      version: 0.1.0
+      crystal: ">= 1.19.1"
+      license: MIT
+      scripts:
+        postinstall: make -C native
+      dependencies:
+        garnet-graphics:
+          path: ../graphics
+        lib_stb_image:
+          github: garnet-engine/LibSTBImage
+          commit: abc123
+      development_dependencies:
+        garnet-renderer-gl:
+          path: ../renderer-gl
+      YAML
+    manifest.name.should eq "garnet-graphics-stb"
+    manifest.crystal.should eq ">= 1.19.1"
+    manifest.postinstall.should eq "make -C native"
+    manifest.dependencies.map(&.name).should eq ["garnet-graphics", "lib_stb_image"]
+    manifest.dependencies[0].path.should eq "../graphics"
+    remote = manifest.dependencies[1]
+    remote.remote_url.should eq "https://github.com/garnet-engine/LibSTBImage.git"
+    remote.revision.should eq "abc123"
+    manifest.development_dependencies.map(&.name).should eq ["garnet-renderer-gl"]
+  end
+
+  it "keeps a numeric crystal version as text" do
+    Garnet::CLI::ShardManifest.parse("name: old\ncrystal: 0.30\n", "/x").crystal.should eq "0.3"
+  end
+
+  it "rejects a manifest without a name" do
+    expect_raises(Garnet::CLI::Error, /missing name/) { Garnet::CLI::ShardManifest.parse("version: 1\n", "/x") }
+  end
+end
+
+it "roots CLI errors in Garnet::Error" do
+  Garnet::CLI::Error.new.should be_a(Garnet::Error)
+end

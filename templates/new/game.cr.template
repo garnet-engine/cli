@@ -1,0 +1,38 @@
+require "garnet-scene-data/runtime"
+
+module __MODULE__
+  # Tracks greetings fired by trigger zones in scenes/main.scene.json.
+  class GreetingLog
+    getter messages = [] of String
+  end
+
+  # Declarative trigger handler wired in scenes/main.scene.json.
+  # Auto-discovered by `registry.register_all` in `garnet run` and `garnet edit`.
+  @[Garnet::SceneData::Action(slot: Garnet::SceneData::Triggers::EVENT, id: "__FILE__.greet", version: 1,
+    label: "Greet", category: "Gameplay",
+    description: "Record a greeting message when an actor enters or interacts with a trigger zone")]
+  struct GreetAction
+    include Garnet::SceneData::Authored
+
+    @[Garnet::SceneData::Property(label: "Message")]
+    getter message : String = "Welcome to __NAME__!"
+
+    def initialize(@message = "Welcome to __NAME__!")
+    end
+
+    def call(event : Garnet::SceneData::TriggerEvent) : Nil
+      if world = event.world
+        world.resource(GreetingLog) { GreetingLog.new }.messages << message
+      end
+    end
+  end
+
+  # Optional game plugin for custom ECS systems layered onto Garnet::DefaultPlugins.
+  class GamePlugin
+    include Garnet::Plugin
+
+    def build(world : Garnet::World) : Nil
+      world.resource(GreetingLog) { GreetingLog.new }
+    end
+  end
+end

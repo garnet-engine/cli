@@ -1,0 +1,10 @@
+name: garnet-cli
+version: 0.1.0
+crystal: ">= 1.19.1"
+license: MIT
+description: Project, dependency-graph, native-build and bundling tool for Garnet games
+authors:
+  - Stephen Belanger <admin@stephenbelanger.com>
+targets:
+  garnet:
+    main: src/main.cr

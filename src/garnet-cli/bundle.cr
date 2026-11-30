@@ -1,0 +1,271 @@
+require "json"
+require "file_utils"
+require "./build"
+
+module Garnet::CLI
+  # Files that carry license terms.
+  module Notices
+    PATTERN = /\A(LICEN[CS]E|COPYING|NOTICE|COPYRIGHT)([._-].*)?\z/i
+
+    # License files directly in *dir*.
+    def self.in(dir : String) : Array(String)
+      return [] of String unless Dir.exists?(dir)
+      Dir.children(dir).sort.select { |child| child.matches?(PATTERN) && File.file?(File.join(dir, child)) }.map { |child| File.join(dir, child) }
+    end
+
+    # Copies *dir*'s license files into *destination*. Returns whether any existed.
+    def self.copy(dir : String, destination : String) : Bool
+      files = self.in(dir)
+      return false if files.empty?
+      Dir.mkdir_p(destination)
+      files.each { |file| File.copy(file, File.join(destination, File.basename(file))) }
+      true
+    end
+
+    # Directories under `native/vendor` of *shard_dir* (to *depth*) holding
+    # license files, relative to the shard: the third-party code a shard's
+    # native library compiles in.
+    def self.vendored(shard_dir : String, depth : Int32 = 3) : Array(String)
+      found = [] of String
+      walk(File.join(shard_dir, "native", "vendor"), "native/vendor", depth, found)
+      found
+    end
+
+    private def self.walk(dir : String, relative : String, depth : Int32, found : Array(String)) : Nil
+      return unless Dir.exists?(dir)
+      found << relative unless self.in(dir).empty?
+      return if depth == 0
+      Dir.children(dir).sort.each do |child|
+        next if child.starts_with?('.')
+        path = File.join(dir, child)
+        walk(path, "#{relative}/#{child}", depth - 1, found) if File.info?(path, follow_symlinks: false).try(&.directory?)
+      end
+    end
+
+    # Copies the notices of every shard in *shards* and its vendored native
+    # code into `licenses/<shard>/`. Returns the shards with notices.
+    def self.collect(shards : Enumerable(ShardManifest), licenses : String) : Array(String)
+      shards.compact_map do |shard|
+        next if shard.name.starts_with?(Project::ROOT_PREFIX)
+        destination = File.join(licenses, shard.name)
+        copied = copy(shard.dir, destination)
+        vendored(shard.dir).each do |relative|
+          copied = copy(File.join(shard.dir, relative), File.join(destination, relative)) || copied
+        end
+        shard.name if copied
+      end
+    end
+  end
+
+  # Copies the non-system dynamic libraries an executable loads into a
+  # bundle's Frameworks directory and rewrites load commands to find them
+  # there. Port of scripts/release/apple.rb's MacLibraries.
+  class MacLibraries
+    getter libraries = {} of String => String
+    @notices : String
+    @main_rpaths : Array(String)
+
+    def initialize(@executable : String, @frameworks : String, resources : String)
+      @notices = File.join(resources, "Licenses")
+      @main_rpaths = rpaths(@executable)
+    end
+
+    # Rewrites *destination* (the installed copy of the executable).
+    def bundle(destination : String) : Nil
+      rewrite(@executable, destination, "@executable_path/../Frameworks", dylib: false)
+    end
+
+    # Ad hoc or identity-signs each bundled library.
+    def sign(identity : String, options : Array(String)) : Nil
+      libraries.keys.sort.each do |name|
+        MacLibraries.run("codesign", ["--force", "--sign", identity] + options + [File.join(@frameworks, name)])
+      end
+    end
+
+    # Runs a tool, raising on failure.
+    def self.run(command : String, arguments : Array(String)) : Nil
+      status = Process.run(command, arguments, output: Process::Redirect::Close, error: Process::Redirect::Inherit)
+      raise Error.new("#{command} failed: #{arguments.join(' ')}") unless status.success?
+    end
+
+    # Runs a tool, returning its output.
+    def self.capture(command : String, arguments : Array(String)) : String
+      io = IO::Memory.new
+      status = Process.run(command, arguments, output: io, error: Process::Redirect::Inherit)
+      raise Error.new("#{command} failed: #{arguments.join(' ')}") unless status.success?
+      io.to_s
+    end
+
+    private def rpaths(binary : String) : Array(String)
+      listing = MacLibraries.capture("otool", ["-l", binary])
+      listing.scan(/cmd LC_RPATH\s+cmdsize \d+\s+path (.+?) \(offset \d+\)/).map { |match| expand_anchor(match[1], binary) }
+    end
+
+    private def expand_anchor(path : String, source : String) : String
+      path.sub(/\A@loader_path(?=\/|\z)/, File.dirname(source)).sub(/\A@executable_path(?=\/|\z)/, File.dirname(@executable))
+    end
+
+    private def resolve(name : String, source : String) : String?
+      if name.starts_with?("@rpath/")
+        relative = name.lchop("@rpath/")
+        return (rpaths(source) + @main_rpaths).uniq.map { |root| File.expand_path(relative, root) }.find { |path| File.file?(path) }
+      end
+      path = expand_anchor(name, source)
+      path if path.starts_with?('/') && File.file?(path)
+    end
+
+    private def system_library?(name : String) : Bool
+      name.starts_with?("/System/Library/") || name.starts_with?("/usr/lib/")
+    end
+
+    private def rewrite(source : String, destination : String, prefix : String, dylib : Bool) : Nil
+      lines = MacLibraries.capture("otool", ["-L", source]).lines.skip(dylib ? 2 : 1)
+      dependencies = lines.compact_map { |line| line.match(/^\s+(.+?) \(compatibility version /).try(&.[1]) }
+      dependencies.each do |name|
+        next if system_library?(name)
+        located = resolve(name, source) || raise Error.new("Cannot resolve #{name} for #{File.basename(source)}")
+        next if system_library?(located)
+        filename = File.basename(name)
+        original = File.realpath(located)
+        if existing = libraries[filename]?
+          raise Error.new("Conflicting native libraries named #{filename}") unless existing == original
+        else
+          libraries[filename] = original
+          bundled = File.join(@frameworks, filename)
+          File.copy(original, bundled)
+          keg = File.dirname(File.dirname(original))
+          Notices.copy(keg, File.join(@notices, filename)) if File.basename(File.dirname(original)) == "lib"
+          File.chmod(bundled, File.info(bundled).permissions.value | 0o200)
+          rewrite(original, bundled, "@loader_path", dylib: true)
+          MacLibraries.run("install_name_tool", ["-id", "@rpath/#{filename}", bundled])
+        end
+        MacLibraries.run("install_name_tool", ["-change", name, "#{prefix}/#{filename}", destination])
+      end
+    end
+  end
+
+  # Assembles a signed macOS .app from a project: executable, Info.plist,
+  # icon, assets, extra resources, bundled dylibs, and license notices for
+  # every shard in the dependency graph.
+  class Bundler
+    def initialize(@builder : Builder)
+    end
+
+    # The Info.plist for *project*.
+    def self.info_plist(project : Project) : String
+      entries = {
+        "CFBundleName"               => project.name,
+        "CFBundleDisplayName"        => project.name,
+        "CFBundleExecutable"         => project.executable,
+        "CFBundleIdentifier"         => project.app_id,
+        "CFBundlePackageType"        => "APPL",
+        "CFBundleShortVersionString" => project.version,
+        "CFBundleVersion"            => project.build,
+      }
+      icon = project.icon.try { |path| File.basename(path) }
+      String.build do |io|
+        io << %(<?xml version="1.0" encoding="UTF-8"?>\n)
+        io << %(<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n)
+        io << %(<plist version="1.0">\n<dict>\n)
+        entries.each { |key, value| io << "  <key>" << key << "</key><string>" << escape(value) << "</string>\n" }
+        io << "  <key>CFBundleIconFile</key><string>" << escape(icon) << "</string>\n" if icon
+        io << "  <key>NSHighResolutionCapable</key><true/>\n"
+        io << "</dict>\n</plist>\n"
+      end
+    end
+
+    private def self.escape(text : String) : String
+      text.gsub({'&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;"})
+    end
+
+    # Builds (unless *executable* is given) and bundles into *output*.
+    # *output* must not exist unless *replace* is set.
+    def bundle(output : String? = nil, executable : String? = nil, replace : Bool = false) : String
+      {% unless flag?(:darwin) %}
+        raise Error.new("garnet bundle builds macOS .app bundles and must run on macOS")
+      {% end %}
+      project = @builder.project
+      target = @builder.target
+      raise Error.new("garnet bundle packages desktop targets; #{target.name} is #{target.platform}") if target.ios?
+      default = output.nil?
+      output = File.expand_path(output || File.join(@builder.project_state, "dist", "#{project.name}.app"))
+      raise Error.new("Bundle output must end in .app: #{output}") unless output.ends_with?(".app")
+      if File.exists?(output) || File.symlink?(output)
+        raise Error.new("Output already exists: #{output} (pass --force to replace it)") unless replace || default
+        FileUtils.rm_rf(output)
+      end
+      source = File.realpath(executable || @builder.build(release: true))
+      Dir.mkdir_p(File.dirname(output))
+      staging = File.join(File.dirname(output), ".garnet-bundle-#{Process.pid}")
+      FileUtils.rm_rf(staging)
+      Dir.mkdir(staging)
+      begin
+        app = File.join(staging, File.basename(output))
+        contents = File.join(app, "Contents")
+        binary = File.join(contents, "MacOS", project.executable)
+        frameworks = File.join(contents, "Frameworks")
+        resources = File.join(contents, "Resources")
+        [File.dirname(binary), frameworks, resources].each { |dir| Dir.mkdir_p(dir) }
+        File.copy(source, binary)
+        File.write(File.join(contents, "Info.plist"), Bundler.info_plist(project))
+        stage_assets(project, resources)
+        project.resources.each do |(from, to)|
+          destination = File.join(resources, to)
+          Dir.mkdir_p(File.dirname(destination))
+          copy(project.path(from), destination)
+        end
+        project.icon.try { |icon| File.copy(project.path(icon), File.join(resources, File.basename(icon))) }
+        libraries = MacLibraries.new(source, frameworks, resources)
+        libraries.bundle(binary)
+        File.write(File.join(resources, "NativeLibraries.tsv"), libraries.libraries.to_a.sort.map { |(name, path)| "#{name}\t#{path}\n" }.join)
+        shards = Notices.collect(@builder.graph.shards, File.join(resources, "Licenses"))
+        unlicensed = @builder.graph.shards.map(&.name).reject { |name| name.starts_with?(Project::ROOT_PREFIX) || shards.includes?(name) }
+        unless unlicensed.empty?
+          @builder.context.output.puts "garnet: warning: no license file to bundle for #{unlicensed.join(", ")}"
+        end
+        File.write(File.join(resources, "garnet-bundle.json"), {
+          "version"  => 1,
+          "project"  => project.name,
+          "app_id"   => project.app_id,
+          "target"   => target.name,
+          "shards"   => @builder.graph.shards.reject(&.name.starts_with?(Project::ROOT_PREFIX)).to_h { |shard| {shard.name, shard.version || ""} },
+          "licensed" => shards,
+        }.to_pretty_json + "\n")
+        identity = ENV["GARNET_MACOS_SIGN_IDENTITY"]? || "-"
+        options = identity == "-" ? [] of String : ["--options", "runtime", "--timestamp"]
+        libraries.sign(identity, options)
+        app_options = ENV["GARNET_MACOS_ENTITLEMENTS"]?.try { |path| ["--entitlements", path] } || [] of String
+        MacLibraries.run("codesign", ["--force", "--sign", identity] + options + app_options + [app])
+        MacLibraries.run("codesign", ["--verify", "--deep", "--strict", app])
+        File.rename(app, output)
+      ensure
+        FileUtils.rm_rf(staging)
+      end
+      output
+    end
+
+    private def stage_assets(project : Project, resources : String) : Nil
+      return if project.assets_embedded
+      if manifest = project.asset_manifest
+        root = project.asset_roots.first? || raise Error.new("assets.manifest needs an assets.roots entry holding the files it lists")
+        content = @builder.context.shard("garnet-content")
+        graph = @builder.context.graph([content])
+        tool = File.join(content.dir, "tools", "stage_assets.cr")
+        environment = @builder.context.environment(graph, File.join(@builder.project_state, "cache", "stage-assets"))
+        status = Process.run("crystal", ["run", tool, "--", project.path(root), project.path(manifest), resources],
+          env: environment, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        raise Error.new("Staging assets from #{manifest} failed") unless status.success?
+      else
+        project.asset_roots.each { |root| copy(project.path(root), File.join(resources, File.basename(root))) }
+      end
+    end
+
+    private def copy(source : String, destination : String) : Nil
+      if Dir.exists?(source)
+        FileUtils.cp_r(source, destination)
+      else
+        File.copy(source, destination)
+      end
+    end
+  end
+end

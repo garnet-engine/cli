@@ -1,0 +1,12 @@
+# Entry point for __NAME__. `garnet run` builds and runs this file.
+require "garnet-ecs"
+require "./__FILE__"
+
+world = Garnet::World.new
+world.add_plugin(__MODULE__::GamePlugin.new)
+
+# Windowed games add a host plugin here that installs a Driver and owns the
+# frame loop. Until then the headless driver runs a fixed number of frames.
+world.driver ||= Garnet::HeadlessDriver.new(frames: ENV.fetch("GARNET_FRAMES", "120").to_i)
+world.run
+puts "__NAME__ finished"

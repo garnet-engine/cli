@@ -1,0 +1,57 @@
+require "./spec_helper"
+
+describe Garnet::CLI::Notices do
+  it "collects shard and vendored native notices" do
+    with_tree({
+      "audio/LICENSE"                                  => "MIT",
+      "audio/native/vendor/miniaudio/LICENSE"          => "PD",
+      "audio/native/vendor/miniaudio/extras/x/COPYING" => "too deep",
+      "audio/native/vendor/notes.txt"                  => "",
+      "layout/native/vendor/LICENSE"                   => "yoga",
+      "layout/native/vendor/yoga/README"               => "",
+    }) do |root|
+      Garnet::CLI::Notices.vendored(File.join(root, "audio"), depth: 2).should eq ["native/vendor/miniaudio"]
+      Garnet::CLI::Notices.vendored(File.join(root, "layout")).should eq ["native/vendor"]
+      shards = ["audio", "layout"].map { |name| Garnet::CLI::ShardManifest.new("garnet-#{name}", File.join(root, name)) }
+      shards << Garnet::CLI::ShardManifest.new("project:Game", root)
+      licenses = File.join(root, "out")
+      Garnet::CLI::Notices.collect(shards, licenses).should eq ["garnet-audio", "garnet-layout"]
+      File.read(File.join(licenses, "garnet-audio/LICENSE")).should eq "MIT"
+      File.read(File.join(licenses, "garnet-audio/native/vendor/miniaudio/LICENSE")).should eq "PD"
+      File.read(File.join(licenses, "garnet-layout/native/vendor/LICENSE")).should eq "yoga"
+    end
+  end
+end
+
+describe Garnet::CLI::Bundler do
+  it "writes an escaped Info.plist from the project" do
+    project = Garnet::CLI::Project.parse(%({"schema": 1, "name": "Salt & Sea", "app_id": "org.example.salt", "executable": "Salt",
+      "entry": "main.cr", "icon": "art/Salt.icns", "targets": {"desktop": {}}}), "/game", check_files: false)
+    plist = Garnet::CLI::Bundler.info_plist(project)
+    plist.should contain "<key>CFBundleName</key><string>Salt &amp; Sea</string>"
+    plist.should contain "<key>CFBundleExecutable</key><string>Salt</string>"
+    plist.should contain "<key>CFBundleIdentifier</key><string>org.example.salt</string>"
+    plist.should contain "<key>CFBundleShortVersionString</key><string>0.1.0</string>"
+    plist.should contain "<key>CFBundleIconFile</key><string>Salt.icns</string>"
+  end
+end
+
+describe Garnet::CLI::Doctor do
+  it "compares the Crystal version" do
+    Garnet::CLI::Doctor.crystal_ok?("Crystal 1.19.1 (2026-01-20)\n").should be_true
+    Garnet::CLI::Doctor.crystal_ok?("Crystal 1.20.0").should be_true
+    Garnet::CLI::Doctor.crystal_ok?("Crystal 1.18.2").should be_false
+    Garnet::CLI::Doctor.crystal_ok?("nonsense").should be_false
+  end
+end
+
+describe Garnet::CLI do
+  it "prints usage and rejects unknown commands" do
+    output = IO::Memory.new
+    errors = IO::Memory.new
+    Garnet::CLI.run(["help"], output, errors).should eq 0
+    output.to_s.should contain "garnet COMMAND"
+    Garnet::CLI.run(["frobnicate"], output, errors).should eq 2
+    errors.to_s.should contain "unknown command"
+  end
+end

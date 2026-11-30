@@ -1,0 +1,374 @@
+require "option_parser"
+require "./bundle"
+require "./doctor"
+require "./requires"
+require "./scaffold"
+
+module Garnet::CLI
+  VERSION = {{ `sed -n 's/^version: //p' #{__DIR__}/../../shard.yml`.chomp.stringify }}
+
+  USAGE = <<-TEXT
+    Usage: garnet COMMAND [options]
+
+    Project commands (run inside a project, or pass --project DIR):
+      new NAME [--dir DIR] [--app-id ID]   Create a project
+      run [--target T] [--release] [-- ARGS]
+      edit [--target T] [--release] [SCENE] [-- ARGS]
+      build [--target T] [--release] [-o FILE]
+      test [--target T] [--release] [SPEC ...]
+      bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
+      validate                              Check garnet.project.json
+
+    Toolchain and workspace:
+      doctor [vulkan|ios|all]               Check installed tools
+      env [SCOPE] [--natives]               Print CRYSTAL_PATH for a scope
+      natives [SCOPE] [--force]             Build stale native libraries
+      deps graph [SCOPE]                    Print the dependency graph
+      deps check [--project DIR] [--strict] Check requires against declarations
+      version
+
+    SCOPE is any mix of --project DIR [--target T], --shard NAME and --for PATH
+    (the shard or project owning PATH). --no-dev skips the roots'
+    development_dependencies. The default scope is the current project.
+    TEXT
+
+  # Parsed scope options shared by env, natives and deps.
+  class Scope
+    property projects = [] of String
+    property shards = [] of String
+    property paths = [] of String
+    property target : String? = nil
+    property development = true
+
+    # Adds the scope options to *parser*.
+    def bind(parser : OptionParser) : Nil
+      parser.on("--project DIR", "Project directory") { |dir| projects << dir }
+      parser.on("--target NAME", "Project target") { |name| @target = name }
+      parser.on("--shard NAME", "Shard name") { |name| shards << name }
+      parser.on("--for PATH", "Shard or project owning PATH") { |path| paths << path }
+      parser.on("--no-dev", "Skip development_dependencies") { @development = false }
+    end
+
+    def empty? : Bool
+      projects.empty? && shards.empty? && paths.empty?
+    end
+
+    # The root shards this scope names.
+    def roots(context : Context) : Array(ShardManifest)
+      roots = [] of ShardManifest
+      projects.each do |dir|
+        project = Project.load(dir)
+        roots << project.root(project.target(target))
+      end
+      shards.each { |name| roots << context.shard(name) }
+      roots.concat(context.roots_for_paths(paths, target))
+      roots.uniq(&.name)
+    end
+  end
+
+  # Entry point. Returns the process exit status.
+  def self.run(arguments : Array(String), output : IO = STDOUT, errors : IO = STDERR) : Int32
+    arguments = arguments.dup
+    command = arguments.shift?
+    case command
+    when nil, "help", "-h", "--help"
+      output.puts USAGE
+      command ? 0 : 2
+    when "version", "--version"
+      output.puts "garnet #{VERSION}"
+      0
+    when "new"      then new_project(arguments, output)
+    when "build"    then build(arguments, output)
+    when "run"      then run_project(arguments)
+    when "edit"     then edit_project(arguments)
+    when "test"     then test(arguments)
+    when "bundle"   then bundle(arguments, output)
+    when "validate" then validate(arguments, output)
+    when "doctor"   then Doctor.new(arguments).report(output) ? 0 : 1
+    when "env"      then env(arguments, output)
+    when "natives"  then natives(arguments, output)
+    when "deps"     then deps(arguments, output)
+    else
+      errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
+      2
+    end
+  rescue error : Error
+    errors.puts "garnet: #{error.message}"
+    1
+  rescue error : OptionParser::Exception
+    errors.puts "garnet: #{error.message}"
+    2
+  end
+
+  # Loads the project from --project, GARNET_PROJECT, or the nearest one above the working directory.
+  def self.load_project(dir : String?) : Project
+    dir ||= ENV["GARNET_PROJECT"]? || Project.find(Dir.current) ||
+            raise Error.new("No #{Project::FILENAME} here or above; pass --project DIR or run garnet new")
+    Project.load(dir)
+  end
+
+  private def self.parse(arguments : Array(String), banner : String, & : OptionParser ->) : Array(String)
+    rest = [] of String
+    parser = OptionParser.new do |options|
+      options.banner = banner
+      yield options
+      options.unknown_args { |before, after| rest.concat(before); rest.concat(after) }
+      options.invalid_option { |flag| raise OptionParser::InvalidOption.new(flag) }
+    end
+    parser.parse(arguments)
+    rest
+  end
+
+  private def self.new_project(arguments, output) : Int32
+    dir = nil
+    app_id = nil
+    rest = parse(arguments, "garnet new NAME [--dir DIR] [--app-id ID]") do |options|
+      options.on("--dir DIR", "Directory to create (default: NAME)") { |value| dir = value }
+      options.on("--app-id ID", "Bundle identifier") { |value| app_id = value }
+    end
+    name = rest.first? || raise Error.new("garnet new needs a project name")
+    chosen = dir
+    target = File.expand_path(chosen.nil? ? name : chosen)
+    root = Context.root(File.dirname(target))
+    # Record the checkout when it is a near relative (../garnet); otherwise
+    # rely on GARNET_HOME or this tool's own checkout rather than an absolute path.
+    relative = ::Path[root].relative_to(target)
+    near = relative.parts.count("..") < ::Path[target].parts.size - 1
+    garnet = Workspace.find_root(File.dirname(target)) || !near ? nil : relative.to_s
+    Scaffold.create(name, target, app_id, garnet)
+    output.puts "Created #{target}"
+    output.puts "Next: cd #{::Path[target].relative_to(Dir.current)} && garnet run"
+    0
+  end
+
+  private def self.build(arguments, output) : Int32
+    project_dir = nil
+    target = nil
+    release = false
+    out_file = nil
+    parse(arguments, "garnet build [--target T] [--release] [-o FILE]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised build") { release = true }
+      options.on("-o FILE", "--output FILE", "Output path") { |value| out_file = value }
+    end
+    output.puts Builder.new(load_project(project_dir), target).build(release, out_file)
+    0
+  end
+
+  private def self.run_project(arguments) : Int32
+    split = arguments.index("--")
+    program = split ? arguments[(split + 1)..] : [] of String
+    own = split ? arguments[0...split] : arguments
+    project_dir = nil
+    target = nil
+    release = false
+    parse(own, "garnet run [--target T] [--release] [-- ARGS]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised build") { release = true }
+    end
+    Builder.new(load_project(project_dir), target).run(program, release)
+  end
+
+  private def self.edit_project(arguments) : Int32
+    split = arguments.index("--")
+    program = split ? arguments[(split + 1)..] : [] of String
+    own = split ? arguments[0...split] : arguments
+    project_dir = nil
+    target = nil
+    release = false
+    rest = parse(own, "garnet edit [--target T] [--release] [SCENE] [-- ARGS]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised editor build") { release = true }
+    end
+    Builder.new(load_project(project_dir), target).edit(rest + program, release)
+  end
+
+  private def self.test(arguments) : Int32
+    project_dir = nil
+    target = nil
+    release = false
+    files = parse(arguments, "garnet test [--target T] [--release] [SPEC ...]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised build") { release = true }
+    end
+    Builder.new(load_project(project_dir), target).test(files, release)
+  end
+
+  private def self.bundle(arguments, output) : Int32
+    project_dir = nil
+    target = nil
+    executable = nil
+    out_file = nil
+    force = false
+    parse(arguments, "garnet bundle [--target T] [--executable FILE] [-o OUT.app] [--force]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Desktop target") { |value| target = value }
+      options.on("--executable FILE", "Bundle this executable instead of building") { |value| executable = value }
+      options.on("-o OUT.app", "--output OUT.app", "Bundle path") { |value| out_file = value }
+      options.on("--force", "Replace an existing bundle") { force = true }
+    end
+    output.puts Bundler.new(Builder.new(load_project(project_dir), target)).bundle(out_file, executable, force)
+    0
+  end
+
+  private def self.validate(arguments, output) : Int32
+    project_dir = nil
+    parse(arguments, "garnet validate [--project DIR]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+    end
+    project = load_project(project_dir)
+    context = Context.open(project)
+    project.targets.each_value do |target|
+      graph = context.graph([project.root(target)], strict: true)
+      output.puts "#{target.name}: #{graph.shards.size - 1} shards"
+    end
+    output.puts "#{File.join(project.dir, Project::FILENAME)} is valid (schema #{Project::SCHEMA_VERSION})"
+    0
+  end
+
+  private def self.scope_roots(scope : Scope, context : Context) : Array(ShardManifest)
+    if scope.empty?
+      dir = ENV["GARNET_PROJECT"]? || Project.find(Dir.current) || raise Error.new("Give a scope: --project, --shard or --for")
+      scope.projects << dir
+    end
+    scope.roots(context)
+  end
+
+  private def self.env(arguments, output) : Int32
+    scope = Scope.new
+    build_natives = false
+    plain = false
+    parse(arguments, "garnet env [SCOPE] [--natives] [--plain]") do |options|
+      scope.bind(options)
+      options.on("--natives", "Also build stale native libraries") { build_natives = true }
+      options.on("--plain", "Print the bare CRYSTAL_PATH value") { plain = true }
+    end
+    context = Context.open
+    graph = context.graph(scope_roots(scope, context), scope.development)
+    context.build_natives(graph) if build_natives
+    path = context.crystal_path(graph)
+    output.puts(plain ? path : "export CRYSTAL_PATH=#{Process.quote_posix(path)}")
+    0
+  end
+
+  private def self.natives(arguments, output) : Int32
+    scope = Scope.new
+    force = false
+    parse(arguments, "garnet natives [SCOPE] [--force]") do |options|
+      scope.bind(options)
+      options.on("--force", "Rebuild even when up to date") { force = true }
+    end
+    context = Context.open(output: output)
+    graph = context.graph(scope_roots(scope, context), scope.development)
+    ran = context.build_natives(graph, force)
+    output.puts "#{ran.size} of #{NativeBuilder.plan(graph.shards).size} native builds ran"
+    0
+  end
+
+  private def self.deps(arguments, output) : Int32
+    action = arguments.shift? || "graph"
+    case action
+    when "graph"
+      scope = Scope.new
+      parse(arguments, "garnet deps graph [SCOPE]") { |options| scope.bind(options) }
+      context = Context.open
+      graph = context.graph(scope_roots(scope, context), scope.development)
+      graph.shards.each do |shard|
+        children = graph.edges[shard.name]? || [] of String
+        output.puts "#{shard.name}#{shard.version.try { |version| " #{version}" }}#{children.empty? ? "" : " -> #{children.join(", ")}"}"
+      end
+      graph.missing.each { |missing| output.puts "MISSING #{missing}" }
+      graph.missing.empty? ? 0 : 1
+    when "check"
+      deps_check(arguments, output)
+    when "fetch"
+      scope = Scope.new
+      parse(arguments, "garnet deps fetch [SCOPE]") { |options| scope.bind(options) }
+      context = Context.open
+      graph = context.graph(scope_roots(scope, context), scope.development)
+      output.puts "#{graph.shards.size} shards resolved, #{graph.missing.size} missing"
+      graph.missing.empty? ? 0 : 1
+    else
+      raise Error.new("Unknown deps action #{action.inspect}; use graph, check or fetch")
+    end
+  end
+
+  # Checks requires in every workspace shard (and each project given)
+  # against declared dependencies.
+  private def self.deps_check(arguments, output) : Int32
+    projects = [] of String
+    strict = false
+    only = [] of String
+    parse(arguments, "garnet deps check [--project DIR] [--shard NAME] [--strict]") do |options|
+      options.on("--project DIR", "Also check a project's sources") { |value| projects << value }
+      options.on("--shard NAME", "Check only this shard") { |value| only << value }
+      options.on("--strict", "Fail on indirect (transitive-only) uses too") { strict = true }
+    end
+    context = Context.open(output: output)
+    checker = Requires::Checker.new(context.workspace, CrystalPath.stdlib_dirs(context.base_path))
+    findings = [] of Requires::Finding
+    missing = [] of String
+    shards = only.empty? ? context.workspace.top_level : only.map { |name| context.shard(name) }
+    shards.each do |shard|
+      runtime = DependencyGraph.new(context.workspace, [shard], development: false, fetch: ->(requirement : Requirement) { context.fetch(requirement) })
+      development = DependencyGraph.new(context.workspace, [shard], development: true, fetch: ->(requirement : Requirement) { context.fetch(requirement) })
+      development.missing.each { |entry| missing << "#{shard.name}: missing dependency #{entry}" }
+      direct = shard.dependencies.map(&.name)
+      sources = Dir.glob(File.join(shard.dir, "src", "**", "*.cr")).sort
+      findings.concat(checker.check(shard.name, shard.name, uses(sources), direct, runtime))
+      extra = %w[spec examples tools samples].flat_map { |sub| Dir.glob(File.join(shard.dir, sub, "**", "*.cr")) }
+      extra.reject! { |file| file.includes?("/lib/") || nested_project?(file, shard.dir) }
+      # Follow relative requires, so example code a spec loads from a nested project counts too.
+      _, extra_uses = Requires.closure(extra.sort)
+      findings.concat(checker.check("#{shard.name} (spec/examples)", shard.name, extra_uses, direct + shard.development_dependencies.map(&.name), development))
+    end
+    projects.each do |dir|
+      project = Project.load(dir)
+      # Targets often differ only in flag-guarded requires the scanner cannot
+      # evaluate, so check the sources of every target against their union.
+      root = project.combined_root
+      graph = DependencyGraph.new(context.workspace, [root], development: true, fetch: ->(requirement : Requirement) { context.fetch(requirement) })
+      graph.missing.each { |entry| missing << "#{project.name}: missing dependency #{entry}" }
+      entries = project.targets.values.map { |target| project.path(target.entry || project.entry) }.uniq
+      entries += project.specs.flat_map { |pattern| spec_files(project, pattern) }
+      _, found = Requires.closure(entries)
+      findings.concat(checker.check(project.name, root.name, found, root.dependencies.map(&.name) + root.development_dependencies.map(&.name), graph))
+    end
+    root = context.workspace.root + "/"
+    report = findings.uniq { |finding| {finding.kind, finding.scope, finding.use.name, finding.provider} }
+    errors = report.count { |finding| finding.kind != :indirect || strict } + missing.size
+    missing.uniq.each { |line| output.puts "MISSING  #{line}" }
+    report.each do |finding|
+      label = finding.kind == :indirect && !strict ? "indirect" : "ERROR   "
+      output.puts "#{label} #{finding.to_s.gsub(root, "")}"
+    end
+    output.puts "#{shards.size} shards and #{projects.size} projects checked: #{errors} problems"
+    errors == 0 ? 0 : 1
+  end
+
+  private def self.uses(files : Array(String)) : Array(Requires::Use)
+    files.flat_map do |file|
+      Requires.scan(File.read(file)).reject { |(name, _)| Requires.relative?(name) }.map { |(name, line)| Requires::Use.new(name, file, line) }
+    end
+  end
+
+  # Whether *file* belongs to a project nested in a shard (checked with --project instead).
+  private def self.nested_project?(file : String, shard_dir : String) : Bool
+    (dir = Project.find(file)) ? dir.starts_with?(shard_dir + "/") : false
+  end
+
+  private def self.spec_files(project : Project, pattern : String) : Array(String)
+    path = project.path(pattern)
+    if pattern.includes?('*')
+      Dir.glob(path).sort
+    elsif Dir.exists?(path)
+      Dir.glob(File.join(path, "**", "*_spec.cr")).sort
+    else
+      [path]
+    end
+  end
+end

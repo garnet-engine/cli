@@ -1,0 +1,14 @@
+# __NAME__
+
+A data-driven Garnet game powered by `Garnet::DefaultPlugins`.
+
+```sh
+garnet run          # build and run the project with DefaultPlugins
+garnet edit         # open the Garnet Scene & Code Editor
+garnet test         # run spec/
+garnet build --release
+garnet bundle       # macOS .app in .garnet/dist/
+```
+
+Scenes live in `scenes/`, assets in `assets/`, and event handlers (`@[Garnet::SceneData::Action]`) in `src/__FILE__.cr`.
+To customize or disable individual engine plugins, add `"entry": "src/main.cr"` to `garnet.project.json` and compose `Garnet::DefaultPlugins`.

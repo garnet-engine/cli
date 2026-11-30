@@ -1,0 +1,148 @@
+require "./graph"
+require "./crystal_path"
+require "./natives"
+require "./project"
+
+module Garnet::CLI
+  # Where the Garnet checkout this binary was built from lives, if it still does.
+  BUILT_ROOT = File.expand_path("../../..", __DIR__)
+
+  # Resolved environment for one invocation: the Garnet checkout, its shard
+  # index, and helpers to turn a scope into a dependency graph and a
+  # build environment.
+  class Context
+    getter workspace : Workspace
+    getter output : IO
+
+    def initialize(@workspace : Workspace, @output : IO = STDERR, @offline : Bool = ENV["GARNET_OFFLINE"]? == "1")
+    end
+
+    # Finds the Garnet checkout: `GARNET_HOME`, then a project's `garnet`
+    # field, then the nearest checkout above *start*, then the checkout this
+    # tool was built from.
+    def self.root(start : String = Dir.current, project : Project? = nil) : String
+      if home = ENV["GARNET_HOME"]?
+        return File.expand_path(home) if File.file?(File.join(home, Workspace::MARKER))
+        raise Error.new("GARNET_HOME=#{home} is not a Garnet checkout (no #{Workspace::MARKER})")
+      end
+      if project && (relative = project.garnet)
+        path = project.path(relative)
+        return path if File.file?(File.join(path, Workspace::MARKER))
+        raise Error.new("#{Project::FILENAME}: garnet #{relative} is not a Garnet checkout")
+      end
+      Workspace.find_root(start) || (BUILT_ROOT if File.file?(File.join(BUILT_ROOT, Workspace::MARKER))) ||
+        raise Error.new("Cannot find a Garnet checkout. Set GARNET_HOME or add \"garnet\" to #{Project::FILENAME}")
+    end
+
+    # A context for *project* (or the working directory).
+    def self.open(project : Project? = nil, output : IO = STDERR) : Context
+      new(Workspace.open(root(project.try(&.dir) || Dir.current, project)), output)
+    end
+
+    @base_path : String?
+
+    # The compiler's default CRYSTAL_PATH.
+    def base_path : String
+      @base_path ||= CrystalPath.default
+    end
+
+    # Resolves *roots* and warns about requirements nothing satisfies.
+    def graph(roots : Array(ShardManifest), development : Bool = true, strict : Bool = false) : DependencyGraph
+      graph = DependencyGraph.new(workspace, roots, development, ->(requirement : Requirement) { fetch(requirement) })
+      graph.missing.each do |missing|
+        if strict
+          raise Error.new("Missing dependency #{missing}")
+        else
+          output.puts "garnet: warning: missing dependency #{missing}"
+        end
+      end
+      graph
+    end
+
+    # CRYSTAL_PATH for *graph*.
+    def crystal_path(graph : DependencyGraph) : String
+      CrystalPath.compute(base_path, graph.shards)
+    end
+
+    # Builds stale native libraries for *graph*.
+    def build_natives(graph : DependencyGraph, force = false) : Array(NativeStep)
+      NativeBuilder.new(File.join(state_dir, "natives"), output, force).build(NativeBuilder.plan(graph.shards))
+    end
+
+    # Ensures the workspace state directory exists and is ignored by git.
+    def state_dir : String
+      Context.ignored_dir(workspace.state_dir)
+    end
+
+    # Creates *dir* holding a `.gitignore` that ignores everything in it.
+    def self.ignored_dir(dir : String) : String
+      Dir.mkdir_p(dir)
+      ignore = File.join(dir, ".gitignore")
+      File.write(ignore, "*\n") unless File.exists?(ignore)
+      dir
+    end
+
+    # Clones a remote requirement into `.garnet/deps/<name>` at its pinned revision.
+    def fetch(requirement : Requirement) : ShardManifest?
+      url = requirement.remote_url
+      return nil if url.nil? || @offline
+      destination = File.join(workspace.deps_dir, requirement.name)
+      return workspace.add(destination) if File.file?(File.join(destination, ShardManifest::FILENAME))
+      Dir.mkdir_p(File.join(state_dir, "deps"))
+      temporary = "#{destination}.partial-#{Process.pid}"
+      output.puts "garnet: fetching #{requirement.name} from #{url}#{requirement.revision.try { |revision| " at #{revision}" }}"
+      begin
+        git(["clone", "--quiet", url, temporary])
+        if revision = requirement.revision
+          git(["-C", temporary, "checkout", "--quiet", revision])
+        end
+        File.rename(temporary, destination)
+      ensure
+        FileUtils.rm_rf(temporary) if Dir.exists?(temporary)
+      end
+      workspace.add(destination)
+    rescue error : Error | File::Error
+      output.puts "garnet: warning: could not fetch #{requirement.name}: #{error.message}. Set GARNET_SHARD_PATH to a checkout of it to build offline"
+      nil
+    end
+
+    private def git(arguments : Array(String)) : Nil
+      status = Process.run("git", arguments, output: Process::Redirect::Close, error: output)
+      raise Error.new("git #{arguments.first} failed") unless status.success?
+    rescue error : File::NotFoundError | IO::Error
+      raise Error.new("cannot run git: #{error.message}")
+    end
+
+    # Roots for a list of paths: each path's nearest project file or shard.
+    # Paths inside a project use its default target unless *target* is given.
+    def roots_for_paths(paths : Array(String), target : String? = nil) : Array(ShardManifest)
+      paths.compact_map do |path|
+        expanded = File.expand_path(path)
+        project_dir = Project.find(expanded)
+        shard = workspace.owner?(expanded)
+        if project_dir && (shard.nil? || project_dir.size >= shard.dir.size)
+          project = Project.load(project_dir)
+          project.root(project.target(target))
+        else
+          shard || begin
+            output.puts "garnet: warning: #{path} is not inside a shard or project"
+            nil
+          end
+        end
+      end.uniq(&.name)
+    end
+
+    # The shard named *name*, or an error.
+    def shard(name : String) : ShardManifest
+      workspace.shards[name]? || raise Error.new("No shard named #{name} in #{workspace.root}")
+    end
+
+    # Build environment for a graph, with `CRYSTAL_CACHE_DIR` defaulting to *cache*.
+    def environment(graph : DependencyGraph, cache : String) : Hash(String, String)
+      {
+        "CRYSTAL_PATH"      => crystal_path(graph),
+        "CRYSTAL_CACHE_DIR" => ENV["CRYSTAL_CACHE_DIR"]? || cache,
+      }
+    end
+  end
+end
