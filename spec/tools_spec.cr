@@ -16,7 +16,8 @@ describe Garnet::CLI::ToolBuilder do
     tool_workspace(%(puts "first"\nexit 4\n)) do |root, tools, log|
       executable = tools.executable("tooly", "tooly-run")
       executable.should eq(File.join(root, ".garnet", "tools", "tooly", "tooly-run"))
-      Process.run(executable, output: io = IO::Memory.new).exit_code.should eq(4)
+      io = IO::Memory.new
+      Process.run(executable, output: io).exit_code.should eq(4)
       io.to_s.should eq("first\n")
       log.to_s.scan("building tooly-run").size.should eq(1)
       tools.executable("tooly", "tooly-run")
