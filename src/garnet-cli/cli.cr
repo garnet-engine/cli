@@ -19,8 +19,8 @@ module Garnet::CLI
       edit [--target T] [--release] [SCENE] [-- ARGS]
       scene [--target T] [--release] COMMAND
                                             Run a scene command in the project's editor build:
-                                            list | validate | apply FILE [--dry-run] | build PROFILE,
-                                            each with [--scene ID]; prints JSON
+                                            list | validate | apply FILE [--dry-run] | build PROFILE |
+                                            schema scene|operations, each with [--scene ID]; prints JSON
       build [--target T] [--release] [-o FILE] [--json]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
@@ -248,7 +248,7 @@ module Garnet::CLI
       split += SCENE_OPTIONS[flag] ? 2 : 1
     end
     command = arguments[split..]? || [] of String
-    raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run] or build PROFILE") if command.empty?
+    raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run], build PROFILE or schema scene|operations") if command.empty?
     project_dir = nil
     target = nil
     release = false
