@@ -124,16 +124,18 @@ describe Garnet::CLI::Project do
         "app_id"   => "org.example.zerocode",
         "handlers" => "src/handlers.cr",
         "scenes"   => {"start" => "scenes/main.scene.json"},
-        "editor"   => {"dependencies" => ["garnet-audio"], "flags" => ["-Dpreview_mt"]},
+        "editor"   => {"dependencies" => ["garnet-audio"], "flags" => ["-Dpreview_mt"], "plugins" => ["editor/waypoints.cr"]},
         "targets"  => {"desktop" => {"platform" => "desktop", "backend" => "gl"}},
       }.to_json,
-      "src/handlers.cr" => "",
+      "src/handlers.cr"     => "",
+      "editor/waypoints.cr" => "",
     }) do |root|
       project = Garnet::CLI::Project.load(root)
       project.custom_entry?.should be_nil
       project.handlers.should eq(["src/handlers.cr"])
       project.editor_dependencies.should eq(["garnet-audio"])
       project.editor_flags.should eq(["-Dpreview_mt"])
+      project.editor_plugins.should eq(["editor/waypoints.cr"])
 
       builder = Garnet::CLI::Builder.new(project)
       runner = builder.entry
@@ -146,6 +148,35 @@ describe Garnet::CLI::Project do
       ed_runner.should end_with(".garnet/generated/editor_runner.cr")
       File.read(ed_runner).should contain(%(require "garnet-scene-data/editor/host"))
       File.read(ed_runner).should contain("Garnet::Editor::Host.run")
+      # Editor plugin bundles and project editor plugins are compiled into the editor only.
+      File.read(ed_runner).should contain(%(require "garnet-audio"))
+      File.read(ed_runner).should contain(%(require "../../editor/waypoints.cr"))
+      File.read(ed_runner).should contain(%(require "../../src/handlers.cr"))
+      File.read(runner).should contain(%(require "../../src/handlers.cr"))
+      File.read(runner).should_not contain("waypoints")
+    end
+  end
+
+  it "validates editor plugins" do
+    with_tree({
+      "garnet.project.json" => {
+        "schema" => 1, "name" => "Plugins", "app_id" => "org.example.plugins", "scenes" => {"start" => "main"},
+        "editor" => {"plugins" => ["editor/missing.cr"]},
+      }.to_json,
+    }) do |root|
+      error = expect_raises(Garnet::CLI::Error) { Garnet::CLI::Project.load(root) }
+      error.message.to_s.should contain("editor.plugins")
+    end
+    with_tree({
+      "garnet.project.json" => {
+        "schema" => 1, "name" => "Plugins", "app_id" => "org.example.plugins", "scenes" => {"start" => "main"},
+        "editor" => {"entry" => "editor.cr", "plugins" => ["tools.cr"]},
+      }.to_json,
+      "editor.cr" => "",
+      "tools.cr"  => "",
+    }) do |root|
+      error = expect_raises(Garnet::CLI::Error) { Garnet::CLI::Project.load(root) }
+      error.message.to_s.should contain("a custom editor.entry must require its own plugins")
     end
   end
 end

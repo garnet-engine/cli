@@ -65,6 +65,14 @@ module Garnet::CLI
       end
     end
 
+    # How a runner generated in *dir* requires the project file *path*:
+    # Crystal resolves only relative (`./`, `../`) or CRYSTAL_PATH requires,
+    # not absolute paths.
+    private def runner_require(path : String, dir : String) : String
+      relative = ::Path[File.expand_path(path)].relative_to(File.expand_path(dir)).to_posix.to_s
+      relative.starts_with?("../") ? relative : "./#{relative}"
+    end
+
     # Synthesizes a default `Garnet::App.run` runner for data-driven projects
     # that omit `"entry"`. Only rewrites the file when its contents change so
     # Crystal's incremental build cache stays warm.
@@ -79,7 +87,7 @@ module Garnet::CLI
         io << "require \"garnet-behaviors\"\n" if project.dependencies.includes?("garnet-behaviors")
         io << "require \"garnet-engine/desktop\"\n"
         project.handlers.each do |handler|
-          io << "require " << project.path(handler).inspect << '\n'
+          io << "require " << runner_require(project.path(handler), dir).inspect << '\n'
         end
         io << "\nGarnet::App.run(project_dir: " << project.dir.inspect << ") do |registry|\n"
         io << "  registry.register_all\n"
@@ -102,7 +110,15 @@ module Garnet::CLI
         io << "require \"garnet-behaviors\"\n" if project.dependencies.includes?("garnet-behaviors")
         io << "require \"garnet-scene-data/editor/host\"\n"
         project.handlers.each do |handler|
-          io << "require " << project.path(handler).inspect << '\n'
+          io << "require " << runner_require(project.path(handler), dir).inspect << '\n'
+        end
+        # Editor plugin bundles and the project's own editor plugins: their
+        # annotated modes and plugins are discovered at compile time.
+        project.editor_dependencies.each do |dependency|
+          io << "require " << dependency.inspect << '\n'
+        end
+        project.editor_plugins.each do |plugin|
+          io << "require " << runner_require(project.path(plugin), dir).inspect << '\n'
         end
         io << "\nscene_arg = ARGV.first?.try { |arg| arg.starts_with?(\"--\") ? nil : arg }\n"
         io << "Garnet::Editor::Host.run(project_dir: " << project.dir.inspect << ", scene: scene_arg) do |registry|\n"
@@ -147,6 +163,16 @@ module Garnet::CLI
     def edit(arguments : Array(String) = [] of String, release : Bool = false) : Int32
       executable = build_editor(release)
       status = Process.run(executable, arguments, chdir: project.dir, input: Process::Redirect::Inherit,
+        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      status.exit_code? || 1
+    end
+
+    # Builds the editor and runs a headless scene command in it (see
+    # `Garnet::Editor::Headless`), returning its exit status. The command's
+    # JSON goes to standard output; build progress to standard error.
+    def scene(command : Array(String), release : Bool = false) : Int32
+      executable = build_editor(release)
+      status = Process.run(executable, ["--headless"] + command, chdir: project.dir, input: Process::Redirect::Inherit,
         output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
       status.exit_code? || 1
     end
