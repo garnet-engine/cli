@@ -58,10 +58,12 @@ module Garnet::CLI
     getter development_dependencies : Array(Requirement)
     # `scripts.postinstall`, which builds the shard's native library.
     getter postinstall : String?
+    # Executable `targets`: name to main file, relative to `dir`.
+    getter targets : Hash(String, String)
 
     def initialize(@name, @dir, @version = nil, @crystal = nil, @license = nil,
                    @dependencies = [] of Requirement, @development_dependencies = [] of Requirement,
-                   @postinstall = nil)
+                   @postinstall = nil, @targets = {} of String => String)
     end
 
     # Loads `dir/shard.yml`.
@@ -86,7 +88,8 @@ module Garnet::CLI
         license: string(document["license"]?),
         dependencies: requirements(document["dependencies"]?, label),
         development_dependencies: requirements(document["development_dependencies"]?, label),
-        postinstall: postinstall)
+        postinstall: postinstall,
+        targets: targets(document["targets"]?, label))
     rescue error : YAML::ParseException
       raise Error.new("#{label}: #{error.message}")
     end
@@ -94,6 +97,19 @@ module Garnet::CLI
     private def self.string(value : YAML::Any?) : String?
       return nil unless value
       value.as_s? || value.raw.try(&.to_s)
+    end
+
+    private def self.targets(node : YAML::Any?, label : String) : Hash(String, String)
+      targets = {} of String => String
+      return targets unless node
+      entries = node.as_h? || raise Error.new("#{label}: targets must be a mapping")
+      entries.each do |key, spec|
+        name = key.as_s
+        main = spec.as_h?.try(&.[YAML::Any.new("main")]?).try(&.as_s?) ||
+               raise Error.new("#{label}: target #{name} needs a main file")
+        targets[name] = main
+      end
+      targets
     end
 
     private def self.requirements(node : YAML::Any?, label : String) : Array(Requirement)

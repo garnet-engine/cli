@@ -58,6 +58,25 @@ describe Garnet::CLI::DependencyGraph do
     end
   end
 
+  it "treats a lib entry linked to a workspace checkout as that checkout" do
+    with_tree({"cli/shard.yml"      => shard_yml("garnet-cli"),
+               "color/shard.yml"    => shard_yml("garnet-color"),
+               "color/src/a.cr"     => "",
+               "gfx/shard.yml"      => shard_yml("garnet-gfx", {"garnet-color" => "github: example/color"}),
+               "scene/shard.yml"    => shard_yml("garnet-scene", {"garnet-gfx" => "github: example/gfx", "garnet-color" => "github: example/color"}),
+               "consumer/shard.yml" => shard_yml("consumer", {"garnet-color" => "path: ../color"})}) do |root|
+      Dir.mkdir_p(File.join(root, "scene/lib"))
+      Dir.mkdir_p(File.join(root, "gfx/lib"))
+      File.symlink(File.join(root, "gfx"), File.join(root, "scene/lib/garnet-gfx"))
+      File.symlink(File.join(root, "color"), File.join(root, "scene/lib/garnet-color"))
+      File.symlink(File.join(root, "color"), File.join(root, "gfx/lib/garnet-color"))
+      workspace = Garnet::CLI::Workspace.new(root)
+      graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["garnet-scene"], workspace.shards["consumer"]])
+      graph.shards.select(&.name.==("garnet-color")).map(&.dir).should eq([File.join(root, "color")])
+      graph.shards.find!(&.name.==("garnet-gfx")).dir.should eq(File.join(root, "gfx"))
+    end
+  end
+
   it "asks the fetcher for remote requirements it cannot find" do
     with_tree(tree.merge({"fetched/shard.yml"         => shard_yml("fetched", {"elsewhere" => "github: example/elsewhere"}),
                           "cache/elsewhere/shard.yml" => shard_yml("elsewhere")})) do |root|

@@ -73,6 +73,24 @@ module Garnet::CLI
       end
     end
 
+    # The shard installed in *dir*, a `lib/` entry.
+    private def installed(dir : String) : ShardManifest
+      linked = linked?(dir) if File.symlink?(dir)
+      linked || at?(dir) || add(dir)
+    end
+
+    # The indexed shard whose directory is *dir* after following symlinks.
+    # `shards install` links path dependencies into `lib/`; resolving such a
+    # link to the workspace checkout it points at keeps one copy of the shard
+    # in the graph, so Crystal never loads its files under two paths.
+    private def linked?(dir : String) : ShardManifest?
+      real = File.realpath(dir)
+      @by_dir.each do |indexed, manifest|
+        return manifest if indexed != dir && File.exists?(indexed) && File.realpath(indexed) == real
+      end
+      nil
+    end
+
     # The nearest shard containing *path*, walking up but not above the root
     # of the shard tree that holds it.
     def owner?(path : String) : ShardManifest?
@@ -105,7 +123,7 @@ module Garnet::CLI
         end
       elsif requirement.remote_url
         installed = File.join(base, "lib", requirement.name)
-        return at?(installed) || add(installed) if File.file?(File.join(installed, ShardManifest::FILENAME))
+        return installed(installed) if File.file?(File.join(installed, ShardManifest::FILENAME))
       end
       @shards[requirement.name]?
     end
