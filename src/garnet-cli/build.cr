@@ -45,8 +45,13 @@ module Garnet::CLI
     end
 
     # The `crystal build` arguments for this target, without the command.
+    # Whether the compiler reports errors as JSON (`crystal build -f json`),
+    # for `garnet build --json`.
+    property? compiler_json = false
+
     def compile_arguments(entry : String, output : String, release : Bool) : Array(String)
       arguments = ["build", entry, "-o", output]
+      arguments.concat(["-f", "json"]) if compiler_json?
       arguments << "--release" if release
       arguments << target.backend_flag
       arguments.concat(target.flags)
