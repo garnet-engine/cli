@@ -3,6 +3,7 @@ require "./bundle"
 require "./doctor"
 require "./requires"
 require "./scaffold"
+require "./tools"
 
 module Garnet::CLI
   VERSION = {{ `sed -n 's/^version: //p' #{__DIR__}/../../shard.yml`.chomp.stringify }}
@@ -88,6 +89,7 @@ module Garnet::CLI
     when "env"      then env(arguments, output)
     when "natives"  then natives(arguments, output)
     when "deps"     then deps(arguments, output)
+    when "shaders"  then shaders(arguments)
     else
       errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
       2
@@ -228,6 +230,50 @@ module Garnet::CLI
     end
     output.puts "#{File.join(project.dir, Project::FILENAME)} is valid (schema #{Project::SCHEMA_VERSION})"
     0
+  end
+
+  # Runs the shader compiler tool, which `ToolBuilder` builds on first use.
+  private def self.shaders(arguments) : Int32
+    unless arguments.first? == "build"
+      raise OptionParser::InvalidOption.new("garnet shaders needs a subcommand: build [DIR ...] [--check]")
+    end
+    context = Context.open
+    includes = shader_includes(arguments, context).flat_map { |dir| ["--include", dir] }
+    ToolBuilder.new(context).run("garnet-shader-compiler", "garnet-shaders", arguments + includes)
+  end
+
+  # The `shaders` directories of the dependencies of the project or shard
+  # owning each shader directory in *arguments*, so programs can import
+  # engine modules such as `garnet.lighting` without listing paths.
+  def self.shader_includes(arguments : Array(String), context : Context) : Array(String)
+    dirs = [] of String
+    skip = false
+    arguments[1..].each do |argument|
+      if skip
+        skip = false
+      elsif argument == "--include"
+        skip = true
+      elsif !argument.starts_with?("-")
+        dirs << argument
+      end
+    end
+    dirs << "shaders" if dirs.empty?
+    dirs.flat_map do |dir|
+      shader_dir = File.expand_path(dir)
+      # The nearer of the enclosing project and shard owns the directory.
+      project_dir = Project.find(shader_dir)
+      owner = context.workspace.owner?(shader_dir)
+      root = if project_dir && (owner.nil? || project_dir.size >= owner.dir.size)
+               Project.load(project_dir).combined_root
+             else
+               owner
+             end
+      next [] of String unless root
+      context.graph([root], development: true).shards.compact_map do |shard|
+        candidate = File.join(shard.dir, "shaders")
+        candidate if candidate != shader_dir && Dir.exists?(candidate)
+      end
+    end.uniq
   end
 
   private def self.scope_roots(scope : Scope, context : Context) : Array(ShardManifest)

@@ -1,0 +1,66 @@
+require "digest/sha256"
+require "./build"
+
+module Garnet::CLI
+  # Builds and runs workspace tools: executable `targets` that a shard
+  # declares in its shard.yml.
+  #
+  # Tools such as the shader compiler link native libraries the CLI itself
+  # must not depend on, so the CLI compiles them on demand from the same
+  # dependency graph, native builds and caches it uses for games. A tool is
+  # rebuilt only when the sources, manifests or native inputs of its graph
+  # change.
+  class ToolBuilder
+    def initialize(@context : Context)
+    end
+
+    # Builds (when stale) and returns the executable for *target* of *shard_name*.
+    def executable(shard_name : String, target : String) : String
+      shard = @context.shard(shard_name)
+      main = shard.targets[target]? ||
+             raise Error.new("#{shard_name} declares no target #{target} (targets: #{shard.targets.keys.join(", ")})")
+      graph = @context.graph([shard], development: false, strict: true)
+      @context.build_natives(graph)
+      dir = File.join(@context.state_dir, "tools", shard_name)
+      output = File.join(dir, target)
+      stamp = "#{output}.stamp"
+      signature = ToolBuilder.signature(graph.shards)
+      return output if File::Info.executable?(output) && File.file?(stamp) && File.read(stamp) == signature
+      Dir.mkdir_p(dir)
+      @context.output.puts "garnet: building #{target} from #{shard_name}"
+      arguments = ["build", File.join(shard.dir, main), "-o", output]
+      Builder.host_link_flags.each { |flag| arguments << "--link-flags=#{flag}" }
+      environment = @context.environment(graph, File.join(@context.state_dir, "crystal-cache", "tools", shard_name))
+      status = Process.run("crystal", arguments, env: environment, output: @context.output, error: @context.output)
+      raise Error.new("Building #{target} failed (exit #{status.exit_code? || "signal"})") unless status.success?
+      File.write(stamp, signature)
+      output
+    rescue error : File::NotFoundError
+      raise Error.new("Cannot run crystal: #{error.message}")
+    end
+
+    # Runs *target* of *shard_name* with *arguments*, sharing this process's
+    # standard streams, and returns its exit status.
+    def run(shard_name : String, target : String, arguments : Array(String)) : Int32
+      executable = executable(shard_name, target)
+      status = Process.run(executable, arguments, input: Process::Redirect::Inherit,
+        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      status.exit_code? || 1
+    end
+
+    # A digest of every shard's manifest, sources and native build inputs.
+    def self.signature(shards : Enumerable(ShardManifest)) : String
+      digest = Digest::SHA256.new
+      shards.each do |shard|
+        digest << shard.name << "\n"
+        manifest = File.join(shard.dir, ShardManifest::FILENAME)
+        digest << File.read(manifest) if File.file?(manifest)
+        shard.src_dir.try { |src| digest << NativeBuilder.fingerprint(src) }
+        if command = shard.postinstall
+          digest << NativeBuilder.fingerprint(NativeBuilder.input_dir(command, shard.dir))
+        end
+      end
+      digest.hexfinal
+    end
+  end
+end

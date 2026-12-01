@@ -37,6 +37,18 @@ describe Garnet::CLI::ShardManifest do
   it "rejects a manifest without a name" do
     expect_raises(Garnet::CLI::Error, /missing name/) { Garnet::CLI::ShardManifest.parse("version: 1\n", "/x") }
   end
+
+  it "reads executable targets" do
+    manifest = Garnet::CLI::ShardManifest.parse("name: tool\ntargets:\n  tool-cli:\n    main: src/main.cr\n", "/x")
+    manifest.targets.should eq({"tool-cli" => "src/main.cr"})
+    Garnet::CLI::ShardManifest.parse("name: plain\n", "/x").targets.should be_empty
+  end
+
+  it "rejects a target without a main file" do
+    expect_raises(Garnet::CLI::Error, /target tool-cli needs a main file/) do
+      Garnet::CLI::ShardManifest.parse("name: tool\ntargets:\n  tool-cli:\n    flags: -x\n", "/x")
+    end
+  end
 end
 
 it "roots CLI errors in Garnet::Error" do
