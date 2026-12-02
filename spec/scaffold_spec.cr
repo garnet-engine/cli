@@ -1,3 +1,4 @@
+require "yaml"
 require "./spec_helper"
 
 describe Garnet::CLI::Scaffold do
@@ -29,6 +30,9 @@ describe Garnet::CLI::Scaffold do
       File.exists?(File.join(dir, "scenes/main.scene.json.garnet.json")).should be_true
       File.read(File.join(dir, "spec/star_pilot_spec.cr")).should contain "Garnet::DefaultPlugins.headless"
       File.read(File.join(dir, ".gitignore")).should contain "/.garnet/"
+      shard = YAML.parse(File.read(File.join(dir, "shard.yml")))
+      shard["crystalline"]["main"].should eq "src/star_pilot.cr"
+      project.root(project.target).dependencies.map(&.name).should contain("garnet-engine")
       expect_raises(Garnet::CLI::Error, /not empty/) { Garnet::CLI::Scaffold.create("Again", dir) }
     end
   end

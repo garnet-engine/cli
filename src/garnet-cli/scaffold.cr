@@ -10,12 +10,13 @@ module Garnet::CLI
   # (`Garnet::Editor::Host`) with zero custom runner boilerplate.
   module Scaffold
     TEMPLATES = {
-      "src/__FILE__.cr"                        => {{ read_file("#{__DIR__}/../../templates/new/game.cr.template") }},
-      "scenes/main.scene.json"                 => {{ read_file("#{__DIR__}/../../templates/new/main.scene.json.template") }},
-      "scenes/main.scene.json.garnet.json"     => {{ read_file("#{__DIR__}/../../templates/new/main.scene.json.garnet.json.template") }},
-      "spec/__FILE___spec.cr"                  => {{ read_file("#{__DIR__}/../../templates/new/spec.cr.template") }},
-      ".gitignore"                             => {{ read_file("#{__DIR__}/../../templates/new/gitignore.template") }},
-      "README.md"                              => {{ read_file("#{__DIR__}/../../templates/new/README.md.template") }},
+      "src/__FILE__.cr"                    => {{ read_file("#{__DIR__}/../../templates/new/game.cr.template") }},
+      "scenes/main.scene.json"             => {{ read_file("#{__DIR__}/../../templates/new/main.scene.json.template") }},
+      "scenes/main.scene.json.garnet.json" => {{ read_file("#{__DIR__}/../../templates/new/main.scene.json.garnet.json.template") }},
+      "spec/__FILE___spec.cr"              => {{ read_file("#{__DIR__}/../../templates/new/spec.cr.template") }},
+      ".gitignore"                         => {{ read_file("#{__DIR__}/../../templates/new/gitignore.template") }},
+      "README.md"                          => {{ read_file("#{__DIR__}/../../templates/new/README.md.template") }},
+      "shard.yml"                          => {{ read_file("#{__DIR__}/../../templates/new/shard.yml.template") }},
     }
 
     # Names derived from a project name: display name, Crystal module, file stem.
@@ -34,20 +35,20 @@ module Garnet::CLI
     # The garnet.project.json written for a new project.
     def self.project_json(names : Names, app_id : String, garnet : String?) : String
       document = {
-        "schema"         => JSON::Any.new(Project::SCHEMA_VERSION.to_i64),
-        "name"           => JSON::Any.new(names.display),
-        "app_id"         => JSON::Any.new(app_id),
-        "version"        => JSON::Any.new("0.1.0"),
-        "executable"     => JSON::Any.new(names.executable),
-        "handlers"       => JSON::Any.new([JSON::Any.new("src/#{names.file}.cr")]),
-        "dependencies"   => JSON::Any.new([JSON::Any.new("garnet-engine")]),
-        "assets"         => JSON::Any.new({"roots" => JSON::Any.new([JSON::Any.new("scenes")])}),
-        "scenes"         => JSON::Any.new({
+        "schema"       => JSON::Any.new(Project::SCHEMA_VERSION.to_i64),
+        "name"         => JSON::Any.new(names.display),
+        "app_id"       => JSON::Any.new(app_id),
+        "version"      => JSON::Any.new("0.1.0"),
+        "executable"   => JSON::Any.new(names.executable),
+        "handlers"     => JSON::Any.new([JSON::Any.new("src/#{names.file}.cr")]),
+        "dependencies" => JSON::Any.new([JSON::Any.new("garnet-engine")]),
+        "assets"       => JSON::Any.new({"roots" => JSON::Any.new([JSON::Any.new("scenes")])}),
+        "scenes"       => JSON::Any.new({
           "paths" => JSON::Any.new([JSON::Any.new("scenes/main.scene.json")]),
           "start" => JSON::Any.new("#{names.file}.main"),
         }),
-        "specs"          => JSON::Any.new([JSON::Any.new("spec")]),
-        "targets"        => JSON::Any.new({
+        "specs"   => JSON::Any.new([JSON::Any.new("spec")]),
+        "targets" => JSON::Any.new({
           "desktop-gl"    => JSON::Any.new({"platform" => JSON::Any.new("desktop"), "backend" => JSON::Any.new("gl")}),
           "desktop-metal" => JSON::Any.new({"platform" => JSON::Any.new("desktop"), "backend" => JSON::Any.new("metal")}),
         }),

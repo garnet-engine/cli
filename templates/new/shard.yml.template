@@ -1,0 +1,6 @@
+# Read by crystalline, the Code mode's language server, for the file it
+# type-checks. The game's dependencies belong in garnet.project.json.
+name: __FILE__
+version: 0.1.0
+crystalline:
+  main: src/__FILE__.cr
