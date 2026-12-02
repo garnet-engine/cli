@@ -21,7 +21,7 @@ module Garnet::CLI
                                             Run a scene command in the project's editor build:
                                             list | validate | apply FILE [--dry-run] | build PROFILE |
                                             schema scene|operations, each with [--scene ID]; prints JSON
-      build [--target T] [--release] [-o FILE] [--json]
+      build [--target T] [--release] [-o FILE] [--json] [--timings]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
       validate [--json]                     Check garnet.project.json
@@ -161,25 +161,30 @@ module Garnet::CLI
     release = false
     out_file = nil
     json = false
-    parse(arguments, "garnet build [--target T] [--release] [-o FILE] [--json]") do |options|
+    timings = false
+    parse(arguments, "garnet build [--target T] [--release] [-o FILE] [--json] [--timings]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised build") { release = true }
       options.on("-o FILE", "--output FILE", "Output path") { |value| out_file = value }
       options.on("--json", "Print one JSON result, with compiler errors by file, line and column") { json = true }
+      options.on("--timings", "Record each compiler phase's time and memory to timings.json") { timings = true }
     end
-    return build_json(project_dir, target, release, out_file, output) if json
-    output.puts Builder.new(load_project(project_dir), target).build(release, out_file)
+    return build_json(project_dir, target, release, out_file, output, timings) if json
+    builder = Builder.new(load_project(project_dir), target)
+    builder.timings = timings
+    output.puts builder.build(release, out_file)
     0
   end
 
   # `garnet build --json`: build output is captured and summarized as
   # `{success, project, target, release, output | problems, log}`.
-  private def self.build_json(project_dir, target, release, out_file, output) : Int32
+  private def self.build_json(project_dir, target, release, out_file, output, timings = false) : Int32
     log = IO::Memory.new
     project = load_project(project_dir)
     builder = Builder.new(project, target, Context.open(project, output: log))
     builder.compiler_json = true
+    builder.timings = timings
     started = Time.instant
     result = {"project" => JSON::Any.new(project.name), "target" => JSON::Any.new(builder.target.name), "release" => JSON::Any.new(release)}
     begin
@@ -196,6 +201,8 @@ module Garnet::CLI
       status = 1
     end
     result["seconds"] = JSON::Any.new((Time.instant - started).total_seconds.round(2))
+    timings_file = builder.timings_path(release)
+    result["timings"] = JSON.parse(File.read(timings_file)) if timings && File.exists?(timings_file)
     output.puts result.to_json
     status
   end
