@@ -68,7 +68,7 @@ module Garnet::CLI
 
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
     TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target"}
-    EDITOR_KEYS = {"entry", "dependencies", "flags"}
+    EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins"}
 
     # Directory containing the project file. Absolute.
     getter dir : String
@@ -87,8 +87,12 @@ module Garnet::CLI
     getter handlers : Array(String)
     # Optional custom editor entry file, relative to `dir`.
     getter editor_entry : String?
-    # Extra shards needed only by the editor build.
+    # Extra shards needed only by the editor build, such as editor plugin
+    # bundles. The synthesized editor runner requires each by name.
     getter editor_dependencies : Array(String)
+    # Project files compiled only into the editor build, such as editor
+    # modes and plugins (`@[Garnet::Editor::Mode]`, `@[Garnet::Editor::Plugin]`).
+    getter editor_plugins : Array(String)
     # Extra compiler flags for the editor build.
     getter editor_flags : Array(String)
     # Garnet checkout, relative to `dir`, when the project lives outside one.
@@ -117,7 +121,8 @@ module Garnet::CLI
                    @dependencies, @asset_roots, @asset_manifest, @assets_embedded, @resources,
                    @scene_paths, @start_scene, @icon, @specs, @targets, @default_target,
                    @handlers = [] of String, @editor_entry = nil,
-                   @editor_dependencies = [] of String, @editor_flags = [] of String)
+                   @editor_dependencies = [] of String, @editor_flags = [] of String,
+                   @editor_plugins = [] of String)
     end
 
     # Returns the authored custom entry file, or `nil` when omitted (default runner mode).
@@ -270,7 +275,7 @@ module Garnet::CLI
         end
         handlers = handler_list(object["handlers"]?)
         handlers.each { |h| file("handlers", h) }
-        editor_entry, editor_deps, editor_flags = editor_config(object["editor"]?)
+        editor_entry, editor_deps, editor_flags, editor_plugins = editor_config(object["editor"]?)
         scene_paths, start_scene = scenes(object["scenes"]?)
         has_declarative_entry = !handlers.empty? || !scene_paths.empty? || !start_scene.nil? || object.has_key?("scenes")
         entry = string(object, "entry", required: !has_declarative_entry) || ""
@@ -290,7 +295,7 @@ module Garnet::CLI
         return nil unless problems.empty?
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
-          targets, default_target, handlers, editor_entry, editor_deps, editor_flags)
+          targets, default_target, handlers, editor_entry, editor_deps, editor_flags, editor_plugins)
       end
 
       private def unknown(object : Hash(String, JSON::Any), allowed, prefix : String) : Nil
@@ -389,12 +394,12 @@ module Garnet::CLI
         [] of String
       end
 
-      private def editor_config(node : JSON::Any?) : {String?, Array(String), Array(String)}
-        return {nil, [] of String, [] of String} if node.nil? || node.raw.nil?
+      private def editor_config(node : JSON::Any?) : {String?, Array(String), Array(String), Array(String)}
+        return {nil, [] of String, [] of String, [] of String} if node.nil? || node.raw.nil?
         object = node.as_h?
         unless object
           problems << "editor: expected an object"
-          return {nil, [] of String, [] of String}
+          return {nil, [] of String, [] of String, [] of String}
         end
         unknown(object, EDITOR_KEYS, "editor.")
         ed_entry = string(object, "entry", "editor.")
@@ -402,7 +407,12 @@ module Garnet::CLI
         ed_deps = strings(object, "dependencies", "editor.")
         ed_flags = strings(object, "flags", "editor.")
         ed_flags.each { |flag| problems << "editor.flags: #{flag.inspect} is not a compiler option" unless flag.starts_with?('-') }
-        {ed_entry, ed_deps, ed_flags}
+        ed_plugins = strings(object, "plugins", "editor.")
+        ed_plugins.each { |plugin| file("editor.plugins", plugin) }
+        if ed_entry && !ed_plugins.empty?
+          problems << "editor.plugins: a custom editor.entry must require its own plugins"
+        end
+        {ed_entry, ed_deps, ed_flags, ed_plugins}
       end
 
       private def scenes(node : JSON::Any?) : {Array(String), String?}

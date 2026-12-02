@@ -15,10 +15,17 @@ module Garnet::CLI
       new NAME [--dir DIR] [--app-id ID]   Create a project
       run [--target T] [--release] [-- ARGS]
       edit [--target T] [--release] [SCENE] [-- ARGS]
+      scene [--target T] [--release] COMMAND
+                                            Run a scene command in the project's editor build:
+                                            list | validate | apply FILE [--dry-run] | build PROFILE,
+                                            each with [--scene ID]; prints JSON
       build [--target T] [--release] [-o FILE]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
       validate                              Check garnet.project.json
+
+    Assets:
+      shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
 
     Toolchain and workspace:
       doctor [vulkan|ios|all]               Check installed tools
@@ -82,6 +89,7 @@ module Garnet::CLI
     when "build"    then build(arguments, output)
     when "run"      then run_project(arguments)
     when "edit"     then edit_project(arguments)
+    when "scene"    then scene(arguments)
     when "test"     then test(arguments)
     when "bundle"   then bundle(arguments, output)
     when "validate" then validate(arguments, output)
@@ -186,6 +194,29 @@ module Garnet::CLI
       options.on("--release", "Optimised editor build") { release = true }
     end
     Builder.new(load_project(project_dir), target).edit(rest + program, release)
+  end
+
+  # `garnet scene` options come before the scene command; everything from
+  # the command on is passed to the editor build unchanged.
+  SCENE_OPTIONS = {"--project" => true, "--target" => true, "--release" => false}
+
+  private def self.scene(arguments) : Int32
+    split = 0
+    while (flag = arguments[split]?) && SCENE_OPTIONS.has_key?(flag)
+      split += SCENE_OPTIONS[flag] ? 2 : 1
+    end
+    command = arguments[split..]? || [] of String
+    raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run] or build PROFILE") if command.empty?
+    project_dir = nil
+    target = nil
+    release = false
+    extra = parse(arguments[0, split], "garnet scene [--project DIR] [--target T] [--release] COMMAND") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised editor build") { release = true }
+    end
+    raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
+    Builder.new(load_project(project_dir), target).scene(command, release)
   end
 
   private def self.test(arguments) : Int32
