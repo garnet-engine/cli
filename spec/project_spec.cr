@@ -61,6 +61,44 @@ describe Garnet::CLI::Project do
     project.combined_root.dependencies.map(&.name).should eq ["garnet-ecs", "garnet-renderer-metal"]
   end
 
+  it "reads web targets and checks their backend and preloads" do
+    web = %({"platform": "web", "entry": "web.cr", "title": "Star Pilot Web", "preload": ["assets@/assets"], "shell": "shell.html"})
+    project = parse(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "browser": #{web},)))
+    target = project.target("browser")
+    target.web?.should be_true
+    target.backend.should eq "gl"
+    target.preload.should eq ["assets@/assets"]
+    target.title.should eq "Star Pilot Web"
+    target.shell.should eq "shell.html"
+    bad = %({"platform": "web", "backend": "metal", "preload": ["assets"]})
+    problems(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "browser": #{bad},))).should eq [
+      "targets.browser.backend: web targets use gl (WebGL2)",
+      "targets.browser.preload: \"assets\" should be SOURCE@DESTINATION",
+    ]
+  end
+
+  it "passes a web target's settings to the web package's build" do
+    dir = File.tempname("garnet-web-project")
+    Dir.mkdir_p(File.join(dir, "assets"))
+    File.write(File.join(dir, "web.cr"), "")
+    File.write(File.join(dir, Garnet::CLI::Project::FILENAME), <<-JSON)
+      {"schema": 1, "name": "Kite", "app_id": "org.example.kite", "entry": "web.cr",
+       "targets": {"browser": {"platform": "web", "preload": ["assets@/assets"], "flags": ["-Dkite_web"]}}}
+      JSON
+    builder = Garnet::CLI::Builder.new(Garnet::CLI::Project.load(dir), "browser")
+    builder.web_arguments(false, "/out").should eq [
+      "--debug", "--title", "Kite", "--preload", "#{File.join(dir, "assets")}@/assets",
+      "--crystal-flag", "-Dkite_web", "--crystal-flag", "-Dgarnet_backend_gl", File.join(dir, "web.cr"), "/out",
+    ]
+    builder.web_arguments(true, "/out").first.should eq "--title"
+    # Without audio or physics dependencies only the shard path is passed.
+    environment = builder.web_environment
+    environment.keys.should eq ["GARNET_WEB_CRYSTAL_PATH"]
+    environment["GARNET_WEB_CRYSTAL_PATH"].should eq(builder.context.crystal_path(builder.graph))
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
   it "rejects an unknown target name" do
     expect_raises(Garnet::CLI::Error, /no target "web"/) { parse(VALID).target("web") }
   end

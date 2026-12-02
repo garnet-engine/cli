@@ -15,11 +15,12 @@ module Garnet::CLI
   # A build target in a project: which platform and graphics backend, with
   # extra shards and compiler flags.
   class ProjectTarget
-    PLATFORMS = {"desktop", "ios"}
+    PLATFORMS = {"desktop", "ios", "web"}
     BACKENDS  = {"gl", "vulkan", "metal"}
 
     getter name : String
-    # `desktop` (the host OS through GLFW or AppKit) or `ios`.
+    # `desktop` (the host OS through GLFW or AppKit), `ios`, or `web`
+    # (WebAssembly and WebGL2 through Emscripten and the `web` package).
     getter platform : String
     # `gl`, `vulkan` or `metal`. The build defines `-Dgarnet_backend_<backend>`.
     getter backend : String
@@ -41,11 +42,18 @@ module Garnet::CLI
     getter link : Array(String)
     # iOS: minimum OS version.
     getter deployment_target : String
+    # Web: files bundled into the page's virtual file system, each
+    # `SOURCE@DESTINATION` with *SOURCE* relative to the project directory.
+    getter preload : Array(String)
+    # Web: the page title (the project name by default).
+    getter title : String?
+    # Web: a custom Emscripten shell page instead of the web package's.
+    getter shell : String?
 
     def initialize(@name, @platform = "desktop", @backend = "gl", @entry = nil,
                    @dependencies = [] of String, @flags = [] of String, @link_flags = [] of String,
                    @info_plist = nil, @host = nil, @frameworks = [] of String, @link = [] of String,
-                   @deployment_target = "18.0")
+                   @deployment_target = "18.0", @preload = [] of String, @title = nil, @shell = nil)
     end
 
     # The flag that names this target's backend to `flag?` checks.
@@ -55,6 +63,10 @@ module Garnet::CLI
 
     def ios? : Bool
       platform == "ios"
+    end
+
+    def web? : Bool
+      platform == "web"
     end
   end
 
@@ -68,7 +80,8 @@ module Garnet::CLI
     ROOT_PREFIX = "project:"
 
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
-    TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target"}
+    TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
+                   "preload", "title", "shell"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
     # Keys of one `editor.profiles` entry.
     PROFILE_KEYS = {"label", "modes", "plugins"}
@@ -551,6 +564,20 @@ module Garnet::CLI
           backend = string(fields, "backend", prefix) || (platform == "ios" ? "metal" : "gl")
           problems << "#{prefix}backend: expected one of #{ProjectTarget::BACKENDS.join(", ")}" unless ProjectTarget::BACKENDS.includes?(backend)
           problems << "#{prefix}backend: iOS targets use metal" if platform == "ios" && backend != "metal"
+          problems << "#{prefix}backend: web targets use gl (WebGL2)" if platform == "web" && backend != "gl"
+          preload = strings(fields, "preload", prefix)
+          preload.each do |item|
+            source, _, destination = item.partition('@')
+            if source.empty? || destination.empty?
+              problems << "#{prefix}preload: #{item.inspect} should be SOURCE@DESTINATION"
+            else
+              if @check_files && !File.exists?(File.expand_path(source, @dir))
+                problems << "#{prefix}preload: #{source} does not exist"
+              end
+            end
+          end
+          shell = string(fields, "shell", prefix)
+          file("#{prefix}shell", shell) if shell
           entry = string(fields, "entry", prefix)
           file("#{prefix}entry", entry) if entry
           flags = strings(fields, "flags", prefix)
@@ -566,7 +593,7 @@ module Garnet::CLI
           result[name] = ProjectTarget.new(name, platform, backend, entry,
             strings(fields, "dependencies", prefix), flags, strings(fields, "link_flags", prefix),
             info_plist, host, strings(fields, "frameworks", prefix), strings(fields, "link", prefix),
-            string(fields, "deployment_target", prefix) || "18.0")
+            string(fields, "deployment_target", prefix) || "18.0", preload, string(fields, "title", prefix), shell)
         end
         result
       end

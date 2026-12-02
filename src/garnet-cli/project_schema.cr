@@ -123,7 +123,7 @@ module Garnet::CLI
         json.field "propertyNames" { json.object { json.field "pattern", Project::TARGET } }
         json.field "additionalProperties" do
           closed_object(json, "A build target") do
-            json.field("platform") { choices(json, ProjectTarget::PLATFORMS, "desktop (default) or ios") }
+            json.field("platform") { choices(json, ProjectTarget::PLATFORMS, "desktop (default), ios or web") }
             json.field("backend") { choices(json, ProjectTarget::BACKENDS, "Graphics backend (desktop default gl; iOS uses metal)") }
             json.field("entry") { string(json, "This target's entry file") }
             json.field("dependencies") { strings(json, "Extra shards for this target") }
@@ -134,6 +134,9 @@ module Garnet::CLI
             json.field("frameworks") { strings(json, "Apple frameworks to link") }
             json.field("link") { strings(json, "Extra native sources to compile and link") }
             json.field("deployment_target") { string(json, "Minimum OS version (iOS default 18.0)") }
+            json.field("preload") { strings(json, "Web: SOURCE@DESTINATION files bundled into the page's file system") }
+            json.field("title") { string(json, "Web: the page title (the project name by default)") }
+            json.field("shell") { string(json, "Web: a custom Emscripten shell page") }
           end
         end
       end

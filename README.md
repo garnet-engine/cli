@@ -34,6 +34,26 @@ handler file. crystalline (the editor Code mode's language server) needs it
 to know what to type-check. The game's dependencies stay in
 `garnet.project.json`; a project `shard.yml` only adds the shards it lists.
 
+## Web builds
+
+A target with `"platform": "web"` builds the game for browsers
+(WebAssembly and WebGL2) with the checkout's `web` package and Emscripten:
+
+```json
+"web": {"platform": "web", "entry": "web.cr", "title": "Jeepney Jam",
+        "preload": ["assets/characters@/assets/characters", "web/fonts@/fonts"]}
+```
+
+- `garnet build --target web [--release]` writes `index.html`, the
+  `.wasm` and the bundled files into `.garnet/build/<target>-<mode>/` (or
+  `-o DIR`). Serve the folder over HTTP to play.
+- `preload` entries (`SOURCE@DESTINATION`) go into the page's file system,
+  `title` names the page and `shell` replaces its HTML. The backend is
+  always `gl`.
+- `garnet doctor web` checks Emscripten, curl and Rust's
+  `wasm32-unknown-emscripten` target.
+- `garnet run` and `garnet edit` only take desktop targets.
+
 ## Editor profiles
 
 `editor.profiles` in `garnet.project.json` names sets of editor modes and
