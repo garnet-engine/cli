@@ -67,6 +67,19 @@ describe Garnet::CLI::ProjectSchema do
     schema["properties"]["app_id"]["pattern"].should eq(Garnet::CLI::Project::APP_ID)
   end
 
+  it "describes editor profiles" do
+    editor = Garnet::CLI::ProjectSchema.build["properties"]["editor"]["properties"]
+    profiles = editor["profiles"]
+    profiles["type"].should eq("object")
+    profiles["propertyNames"]["pattern"].should eq(Garnet::CLI::Project::PROFILE)
+    profile = profiles["additionalProperties"]
+    profile["additionalProperties"].as_bool.should be_false
+    profile["properties"].as_h.keys.sort!.should eq(Garnet::CLI::Project::PROFILE_KEYS.to_a.sort)
+    profile["properties"]["modes"]["items"]["type"].should eq("string")
+    profile["properties"]["plugins"]["uniqueItems"].as_bool.should be_true
+    editor["profile"]["pattern"].should eq(Garnet::CLI::Project::PROFILE)
+  end
+
   it "uses patterns the parser enforces strictly" do
     Garnet::CLI::Project.full_match?("org.example.game", Garnet::CLI::Project::APP_ID).should be_true
     Garnet::CLI::Project.full_match?("org.example.game\n", Garnet::CLI::Project::APP_ID).should be_false

@@ -1,6 +1,7 @@
 require "./context"
 require "./unwind"
 require "./timings"
+require "./editor_session"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -139,15 +140,46 @@ module Garnet::CLI
       path
     end
 
+    # Where `#build_editor` installs the editor executable by default.
+    def editor_output(release : Bool) : String
+      File.join(project_state, "build", "#{target.name}-editor-#{release ? "release" : "debug"}", "#{project.executable}-editor")
+    end
+
     # Builds the Garnet Editor for this project and returns its executable path.
+    #
+    # The compiler writes into a `staging` directory next to the output, and
+    # a successful build is moved over the output (with its `.dSYM`), so a
+    # failed build leaves the previous editor in place. A failed build
+    # raises `EditorBuildFailed` holding everything the build printed.
     def build_editor(release : Bool = false, output : String? = nil) : String
       raise Error.new("garnet edit supports desktop targets; #{target.name} is #{target.platform}") if target.ios?
+      ed_output = File.expand_path(output || editor_output(release))
+      staged = File.join(File.dirname(ed_output), "staging", File.basename(ed_output))
+      Dir.mkdir_p(File.dirname(staged))
+      log = IO::Memory.new
+      begin
+        with_build_log(log) { compile_editor(staged, release) }
+      rescue error : Error
+        raise EditorBuildFailed.new(error.message || "the editor build failed", log.to_s)
+      end
+      Builder.install(staged, ed_output)
+      ed_output
+    end
+
+    # Moves the executable *staged* over *output*, with its `.dSYM` bundle
+    # when there is one. The rename is atomic on one filesystem.
+    def self.install(staged : String, output : String) : Nil
+      File.rename(staged, output)
+      symbols = "#{staged}.dSYM"
+      return unless Dir.exists?(symbols)
+      FileUtils.rm_rf("#{output}.dSYM")
+      File.rename(symbols, "#{output}.dSYM")
+    end
+
+    private def compile_editor(ed_output : String, release : Bool) : Nil
       ed_graph = context.graph([project.editor_root(target)])
       context.build_natives(ed_graph)
       ed_entry = project.editor_entry.try { |rel| project.path(rel) } || synthesize_editor_runner
-      ed_output = File.expand_path(output || File.join(project_state, "build",
-        "#{target.name}-editor-#{release ? "release" : "debug"}", "#{project.executable}-editor"))
-      Dir.mkdir_p(File.dirname(ed_output))
       environment = context.environment(ed_graph, File.join(project_state, "cache", "#{target.name}-editor"))
       context.output.puts "garnet: building editor for #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
       args = ["build", ed_entry, "-o", ed_output]
@@ -157,24 +189,65 @@ module Garnet::CLI
       args.concat(project.editor_flags)
       (Builder.host_link_flags + target.link_flags).each { |flag| args << "--link-flags=#{flag}" }
       needs_dwarf = {% if flag?(:darwin) %}
-        Unwind.exceeds_compact?(Unwind.archive_personalities(Unwind.archives(ed_graph.shards)))
-      {% else %}
-        false
-      {% end %}
+                      Unwind.exceeds_compact?(Unwind.archive_personalities(Unwind.archives(ed_graph.shards)))
+                    {% else %}
+                      false
+                    {% end %}
       if needs_dwarf
         link_with_dwarf_unwind(ed_entry, ed_output, release, environment, extra_flags: project.editor_flags)
       else
         run!("crystal", args, environment)
       end
-      ed_output
     end
 
-    # Builds then opens the Garnet Editor for this project, returning its exit status.
-    def edit(arguments : Array(String) = [] of String, release : Bool = false) : Int32
-      executable = build_editor(release)
-      status = Process.run(executable, arguments, chdir: project.dir, input: Process::Redirect::Inherit,
-        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
-      status.exit_code? || 1
+    # While the block runs, everything commands print (standard output and
+    # error) is also copied to *log*.
+    private def with_build_log(log : IO, &) : Nil
+      previous = @build_log
+      @build_log = log
+      begin
+        yield
+      ensure
+        @build_log = previous
+      end
+    end
+
+    @build_log : IO?
+
+    # Builds then opens the Garnet Editor for this project with *profile*,
+    # returning its exit status. See `EditorSession` for the last good
+    # editor, the crash fallback and the restart loop.
+    def edit(arguments : Array(String) = [] of String, release : Bool = false, profile : EditorProfile? = nil) : Int32
+      backend = EditorBackend.new(self, release)
+      EditorSession.new(backend, File.expand_path(editor_output(release)), project_state, arguments, profile, context.output).run
+    end
+
+    # Builds the editor in place and runs it as a child process with the
+    # terminal attached, for `EditorSession`.
+    class EditorBackend < EditorSession::Backend
+      def initialize(@builder : Builder, @release : Bool)
+      end
+
+      def build : Nil
+        @builder.build_editor(@release)
+      end
+
+      def launch(executable : String, arguments : Array(String), environment : Hash(String, String?),
+                 stable_after : Time::Span, on_stable : ->) : EditorExit
+        started = Time.instant
+        process = Process.new(executable, arguments, env: environment, chdir: @builder.project.dir,
+          input: Process::Redirect::Inherit, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        finished = false
+        spawn do
+          sleep stable_after
+          on_stable.call unless finished
+        end
+        status = process.wait
+        finished = true
+        EditorExit.new(status.exit_code?, status.exit_signal?.try(&.value), Time.instant - started)
+      rescue error : File::NotFoundError | IO::Error
+        raise Error.new("Cannot run #{executable}: #{error.message}")
+      end
     end
 
     # Builds the editor and runs a headless scene command in it (see
@@ -352,17 +425,27 @@ module Garnet::CLI
     end
 
     private def run!(command : String, arguments : Array(String), environment = {} of String => String, *, transcript : IO? = nil) : Nil
-      sink = transcript ? IO::MultiWriter.new(context.output, transcript) : context.output
+      sinks = [context.output] of IO
+      sinks << transcript if transcript
+      @build_log.try { |log| sinks << log }
       status = Process.run(command, arguments, env: environment, chdir: project.dir,
-        output: sink, error: context.output)
+        output: sinks.size == 1 ? context.output : IO::MultiWriter.new(sinks), error: errors_sink)
       raise Error.new("#{command} #{arguments.first} failed (exit #{status.exit_code? || "signal"})") unless status.success?
     rescue error : File::NotFoundError
       raise Error.new("Cannot run #{command}: #{error.message}")
     end
 
+    # Standard error for commands: the context output, also copied to the
+    # build log while one is recorded.
+    private def errors_sink : IO
+      log = @build_log
+      log ? IO::MultiWriter.new(context.output, log) : context.output
+    end
+
     private def capture(command : String, arguments : Array(String), environment = {} of String => String) : String
       io = IO::Memory.new
-      status = Process.run(command, arguments, env: environment, chdir: project.dir, output: io, error: context.output)
+      status = Process.run(command, arguments, env: environment, chdir: project.dir, output: io, error: errors_sink)
+      @build_log.try(&.print(io.to_s))
       raise Error.new("#{command} #{arguments.first? || ""} failed (exit #{status.exit_code? || "signal"})") unless status.success?
       io.to_s
     rescue error : File::NotFoundError

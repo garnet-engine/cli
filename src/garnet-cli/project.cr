@@ -1,5 +1,6 @@
 require "json"
 require "./manifest"
+require "./editor_profile"
 
 module Garnet::CLI
   # Raised when a garnet.project.json is unreadable or invalid. Lists every problem found.
@@ -68,13 +69,16 @@ module Garnet::CLI
 
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
     TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target"}
-    EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins"}
+    EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
+    # Keys of one `editor.profiles` entry.
+    PROFILE_KEYS = {"label", "modes", "plugins"}
     # Value formats, shared by the parser and `ProjectSchema`.
     APP_ID     = "^[A-Za-z][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+$"
     VERSION    = "^\\d+\\.\\d+\\.\\d+$"
     BUILD      = "^\\d+(\\.\\d+)*$"
     EXECUTABLE = "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
     TARGET     = "^[a-z0-9][a-z0-9_-]*$"
+    PROFILE    = "^[a-z0-9][a-z0-9_-]*$"
 
     # Whether all of *text* matches *pattern*, one of the `^...$` formats
     # above (anchored strictly, unlike `$`, which accepts a trailing newline).
@@ -107,6 +111,10 @@ module Garnet::CLI
     getter editor_plugins : Array(String)
     # Extra compiler flags for the editor build.
     getter editor_flags : Array(String)
+    # Editor role profiles (`editor.profiles`), in file order.
+    getter editor_profiles : Array(EditorProfile)
+    # The profile `garnet edit` uses without `--profile` (`editor.profile`).
+    getter default_editor_profile : String?
     # Garnet checkout, relative to `dir`, when the project lives outside one.
     getter garnet : String?
     # Shard names the game requires directly.
@@ -134,7 +142,30 @@ module Garnet::CLI
                    @scene_paths, @start_scene, @icon, @specs, @targets, @default_target,
                    @handlers = [] of String, @editor_entry = nil,
                    @editor_dependencies = [] of String, @editor_flags = [] of String,
-                   @editor_plugins = [] of String)
+                   @editor_plugins = [] of String, @editor_profiles = [] of EditorProfile,
+                   @default_editor_profile = nil)
+    end
+
+    # The editor profile named *name*, or `nil`.
+    def editor_profile?(name : String) : EditorProfile?
+      editor_profiles.find { |profile| profile.name == name }
+    end
+
+    # The profile `garnet edit` runs with: *requested* (from `--profile`),
+    # else `editor.profile`, else none. Raises `Error` listing the valid
+    # names when *requested* is not a profile.
+    def select_editor_profile(requested : String? = nil) : EditorProfile?
+      name = requested || default_editor_profile
+      return nil unless name
+      editor_profile?(name) || raise Error.new(unknown_profile_message(name))
+    end
+
+    private def unknown_profile_message(name : String) : String
+      if editor_profiles.empty?
+        "#{FILENAME} defines no editor profiles; add \"editor\": {\"profiles\": {...}} to use --profile #{name}"
+      else
+        "#{FILENAME} has no editor profile #{name.inspect}; profiles are #{editor_profiles.join(", ", &.name)}"
+      end
     end
 
     # Returns the authored custom entry file, or `nil` when omitted (default runner mode).
@@ -287,7 +318,7 @@ module Garnet::CLI
         end
         handlers = handler_list(object["handlers"]?)
         handlers.each { |h| file("handlers", h) }
-        editor_entry, editor_deps, editor_flags, editor_plugins = editor_config(object["editor"]?)
+        editor = editor_config(object["editor"]?)
         scene_paths, start_scene = scenes(object["scenes"]?)
         has_declarative_entry = !handlers.empty? || !scene_paths.empty? || !start_scene.nil? || object.has_key?("scenes")
         entry = string(object, "entry", required: !has_declarative_entry) || ""
@@ -307,7 +338,8 @@ module Garnet::CLI
         return nil unless problems.empty?
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
-          targets, default_target, handlers, editor_entry, editor_deps, editor_flags, editor_plugins)
+          targets, default_target, handlers, editor[:entry], editor[:dependencies], editor[:flags], editor[:plugins],
+          editor[:profiles], editor[:profile])
       end
 
       private def unknown(object : Hash(String, JSON::Any), allowed, prefix : String) : Nil
@@ -406,17 +438,21 @@ module Garnet::CLI
         [] of String
       end
 
-      private def editor_config(node : JSON::Any?) : {String?, Array(String), Array(String), Array(String)}
-        return {nil, [] of String, [] of String, [] of String} if node.nil? || node.raw.nil?
+      private alias EditorConfig = NamedTuple(entry: String?, dependencies: Array(String), flags: Array(String),
+        plugins: Array(String), profiles: Array(EditorProfile), profile: String?)
+
+      private def editor_config(node : JSON::Any?) : EditorConfig
+        empty = {entry: nil, dependencies: [] of String, flags: [] of String, plugins: [] of String,
+                 profiles: [] of EditorProfile, profile: nil}
+        return empty if node.nil? || node.raw.nil?
         object = node.as_h?
         unless object
           problems << "editor: expected an object"
-          return {nil, [] of String, [] of String, [] of String}
+          return empty
         end
         unknown(object, EDITOR_KEYS, "editor.")
         ed_entry = string(object, "entry", "editor.")
         file("editor.entry", ed_entry) if ed_entry
-        ed_deps = strings(object, "dependencies", "editor.")
         ed_flags = strings(object, "flags", "editor.")
         ed_flags.each { |flag| problems << "editor.flags: #{flag.inspect} is not a compiler option" unless flag.starts_with?('-') }
         ed_plugins = strings(object, "plugins", "editor.")
@@ -424,7 +460,61 @@ module Garnet::CLI
         if ed_entry && !ed_plugins.empty?
           problems << "editor.plugins: a custom editor.entry must require its own plugins"
         end
-        {ed_entry, ed_deps, ed_flags, ed_plugins}
+        profiles = editor_profiles(object["profiles"]?)
+        {entry: ed_entry, dependencies: strings(object, "dependencies", "editor."), flags: ed_flags, plugins: ed_plugins,
+         profiles: profiles, profile: default_profile(object, profiles)}
+      end
+
+      # `editor.profiles`: profile name to `{"label", "modes", "plugins"}`.
+      private def editor_profiles(node : JSON::Any?) : Array(EditorProfile)
+        return [] of EditorProfile if node.nil? || node.raw.nil?
+        object = node.as_h?
+        unless object
+          problems << "editor.profiles: expected an object mapping profile names to {\"label\", \"modes\", \"plugins\"}"
+          return [] of EditorProfile
+        end
+        object.compact_map { |name, value| editor_profile(name, value) }
+      end
+
+      private def editor_profile(name : String, value : JSON::Any) : EditorProfile?
+        prefix = "editor.profiles.#{name}"
+        unless Project.full_match?(name, PROFILE)
+          problems << "#{prefix}: names use lower-case letters, digits, '-' and '_'"
+        end
+        fields = value.as_h?
+        unless fields
+          problems << "#{prefix}: expected an object with \"modes\" and \"plugins\""
+          return nil
+        end
+        unknown(fields, PROFILE_KEYS, "#{prefix}.")
+        label = string(fields, "label", "#{prefix}.")
+        problems << "#{prefix}.label: must not be blank" if label.try(&.blank?)
+        modes = profile_ids(fields, "modes", prefix)
+        plugins = profile_ids(fields, "plugins", prefix)
+        EditorProfile.new(name, label, modes, plugins)
+      end
+
+      # A profile's `modes` or `plugins`: non-blank, distinct ids.
+      private def profile_ids(fields : Hash(String, JSON::Any), key : String, prefix : String) : Array(String)
+        ids = strings(fields, key, "#{prefix}.")
+        problems << "#{prefix}.#{key}: ids must not be blank" if ids.any?(&.blank?)
+        if duplicate = ids.find { |id| ids.count(id) > 1 }
+          problems << "#{prefix}.#{key}: #{duplicate.inspect} is listed twice"
+        end
+        ids
+      end
+
+      # `editor.profile`: the default profile, which must be one of *profiles*.
+      private def default_profile(object : Hash(String, JSON::Any), profiles : Array(EditorProfile)) : String?
+        name = string(object, "profile", "editor.")
+        return nil unless name
+        return name if profiles.any? { |profile| profile.name == name }
+        if profiles.empty?
+          problems << "editor.profile: #{name.inspect} needs editor.profiles to define it"
+        else
+          problems << "editor.profile: #{name.inspect} is not one of the profiles (#{profiles.join(", ", &.name)})"
+        end
+        name
       end
 
       private def scenes(node : JSON::Any?) : {Array(String), String?}

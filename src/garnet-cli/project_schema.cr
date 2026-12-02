@@ -66,6 +66,32 @@ module Garnet::CLI
         json.field("dependencies") { strings(json, "Shards only the editor uses, such as editor plugin bundles") }
         json.field("plugins") { strings(json, "Project files compiled only into the editor: modes, plugin kinds and plugins") }
         json.field("flags") { flags(json) }
+        json.field("profiles") { editor_profiles(json) }
+        json.field("profile") { string(json, "The editor profile garnet edit uses without --profile; one of profiles", pattern: Project::PROFILE) }
+      end
+    end
+
+    private def self.editor_profiles(json : JSON::Builder) : Nil
+      json.object do
+        json.field "type", "object"
+        json.field "description", "Editor role profiles for garnet edit --profile: the modes and plugins each shows"
+        json.field "propertyNames" { json.object { json.field "pattern", Project::PROFILE } }
+        json.field "additionalProperties" do
+          closed_object(json, "An editor profile") do
+            json.field("label") { string(json, "Display name (default: the profile name)", min_length: 1) }
+            json.field("modes") { ids(json, "Editor mode ids, such as scenes, data, code and assets; empty or missing shows all") }
+            json.field("plugins") { ids(json, "Editor plugin ids; empty or missing enables all") }
+          end
+        end
+      end
+    end
+
+    private def self.ids(json : JSON::Builder, description : String) : Nil
+      json.object do
+        json.field "type", "array"
+        json.field "description", description
+        json.field "uniqueItems", true
+        json.field("items") { json.object { json.field "type", "string"; json.field "minLength", 1 } }
       end
     end
 

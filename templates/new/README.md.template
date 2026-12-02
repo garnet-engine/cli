@@ -5,6 +5,7 @@ A data-driven Garnet game powered by `Garnet::DefaultPlugins`.
 ```sh
 garnet run          # build and run the project with DefaultPlugins
 garnet edit         # open the Garnet Scene & Code Editor
+garnet edit --profile NAME  # open it with one of editor.profiles' modes and plugins
 garnet test         # run spec/
 garnet build --release
 garnet bundle       # macOS .app in .garnet/dist/
