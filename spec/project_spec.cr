@@ -82,7 +82,7 @@ describe Garnet::CLI::Project do
     Dir.mkdir_p(File.join(dir, "assets"))
     File.write(File.join(dir, "web.cr"), "")
     File.write(File.join(dir, Garnet::CLI::Project::FILENAME), <<-JSON)
-      {"schema": 1, "name": "Kite", "app_id": "org.example.kite", "entry": "web.cr", "dependencies": ["garnet-engine", "garnet-audio"],
+      {"schema": 1, "name": "Kite", "app_id": "org.example.kite", "entry": "web.cr",
        "targets": {"browser": {"platform": "web", "preload": ["assets@/assets"], "flags": ["-Dkite_web"]}}}
       JSON
     builder = Garnet::CLI::Builder.new(Garnet::CLI::Project.load(dir), "browser")
@@ -91,9 +91,10 @@ describe Garnet::CLI::Project do
       "--crystal-flag", "-Dkite_web", "--crystal-flag", "-Dgarnet_backend_gl", File.join(dir, "web.cr"), "/out",
     ]
     builder.web_arguments(true, "/out").first.should eq "--title"
+    # Without audio or physics dependencies only the shard path is passed.
     environment = builder.web_environment
-    environment["GARNET_WEB_CRYSTAL_PATH"].split(':').should contain(File.join(builder.graph.shards.find!(&.name.==("garnet-engine")).dir, "src"))
-    environment["GARNET_WEB_AUDIO_DIR"].should eq(builder.graph.shards.find!(&.name.==("garnet-audio")).dir)
+    environment.keys.should eq ["GARNET_WEB_CRYSTAL_PATH"]
+    environment["GARNET_WEB_CRYSTAL_PATH"].should eq(builder.context.crystal_path(builder.graph))
   ensure
     FileUtils.rm_rf(dir) if dir
   end
