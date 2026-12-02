@@ -43,6 +43,14 @@ describe Garnet::CLI::Doctor do
     Garnet::CLI::Doctor.crystal_ok?("Crystal 1.18.2").should be_false
     Garnet::CLI::Doctor.crystal_ok?("nonsense").should be_false
   end
+
+  it "checks only the web toolchain for doctor web" do
+    names = Garnet::CLI::Doctor.new(["web"]).checks.map(&.name)
+    names.should contain("emcc")
+    names.should contain("rust wasm32-unknown-emscripten")
+    names.none?(&.starts_with?("pkg-config")).should be_true
+    Garnet::CLI::Doctor.new(["vulkan"]).checks.map(&.name).should contain("pkg-config glfw3")
+  end
 end
 
 describe Garnet::CLI do

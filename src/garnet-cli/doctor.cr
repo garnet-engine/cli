@@ -28,12 +28,7 @@ module Garnet::CLI
       results << tool("make", ["--version"], true, "Builds clipper, Yoga, Spine and stb_image natives")
       results << tool("cmake", ["--version"], true, "Builds audio, physics and Effekseer natives (brew install cmake)")
       results << tool("cargo", ["--version"], false, "Builds the physics3d native library (https://rustup.rs)")
-      results << tool("pkg-config", ["--version"], true, "Locates HarfBuzz, FriBidi and libunibreak (brew install pkg-config)")
-      {"glfw3", "harfbuzz", "fribidi", "libunibreak"}.each do |package|
-        found = version("pkg-config", ["--modversion", package])
-        results << Check.new("pkg-config #{package}", !found.nil?, found.try(&.strip) || "not found", package == "glfw3",
-          "brew install #{package == "glfw3" ? "glfw" : package}")
-      end
+      desktop_checks(results) if desktop?
       if wants?("vulkan")
         sdk = ENV["VULKAN_SDK"]?
         loader = sdk || {"/usr/local/lib/libvulkan.dylib", "/opt/homebrew/lib/libvulkan.dylib", "/usr/lib/x86_64-linux-gnu/libvulkan.so.1", "/usr/lib/libvulkan.so.1"}.find { |path| File.exists?(path) }
@@ -56,6 +51,22 @@ module Garnet::CLI
         results << tool("codesign", ["--help"], false, "Signs macOS bundles; part of the Xcode command-line tools", accept_failure: true)
       {% end %}
       results
+    end
+
+    # Whether the desktop libraries matter: every scope but `web` alone,
+    # since web builds compile their own HarfBuzz and use the browser's GL.
+    private def desktop? : Bool
+      @scopes.empty? || !@scopes.all?(&.==("web"))
+    end
+
+    # The system libraries desktop builds link.
+    private def desktop_checks(results : Array(Check)) : Nil
+      results << tool("pkg-config", ["--version"], true, "Locates HarfBuzz, FriBidi and libunibreak (brew install pkg-config)")
+      {"glfw3", "harfbuzz", "fribidi", "libunibreak"}.each do |package|
+        found = version("pkg-config", ["--modversion", package])
+        results << Check.new("pkg-config #{package}", !found.nil?, found.try(&.strip) || "not found", package == "glfw3",
+          "brew install #{package == "glfw3" ? "glfw" : package}")
+      end
     end
 
     # The Emscripten toolchain `garnet build` uses for web targets.
