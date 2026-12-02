@@ -19,6 +19,7 @@ first use. See `docs/getting-started.md` for the workflow and
 | `src/garnet-cli/requires.cr` | require scanning for `deps check` |
 | `src/garnet-cli/unwind.cr` | DWARF-unwind linking for macOS builds that mix more than three exception runtimes (see `docs/project.md`) |
 | `src/garnet-cli/build.cr`, `bundle.cr`, `doctor.cr`, `scaffold.cr` | commands, including the generated game and editor runners `garnet scene` and `garnet asset` (headless scene and asset commands run in the editor build) |
+| `src/garnet-cli/editor_profile.cr`, `editor_session.cr` | editor role profiles and the `garnet edit` session: last good editor, crash fallback and restart loop |
 | `src/garnet-cli/timings.cr` | compile timings from `crystal build --stats` |
 | `templates/new/` | files written by `garnet new` |
 
@@ -27,5 +28,52 @@ compiler's memory after it, and how many object files were reused, in
 `.garnet/build/<target>-<debug|release>/timings.json`. With `--json` the
 result includes the same timings. The editor passes `--timings` on every
 build and shows the last build's phases in its Diagnostics panel.
+
+## Editor profiles
+
+`editor.profiles` in `garnet.project.json` names sets of editor modes and
+plugins, such as a level-design profile and a code profile. `editor.profile`
+is the default. An empty or missing `modes` or `plugins` list means all of
+them.
+
+```json
+"editor": {
+  "profiles": {
+    "level": {"label": "Level design", "modes": ["scenes", "assets"], "plugins": ["waypoints"]},
+    "code": {"label": "Code", "modes": ["code", "data"]}
+  },
+  "profile": "level"
+}
+```
+
+`garnet edit --profile NAME` picks one; an unknown name fails and lists the
+profiles. Without `--profile` the editor uses `editor.profile`, if set. The
+editor process gets the profile's name in `GARNET_EDITOR_PROFILE`, and shows
+only that profile's modes and plugins.
+
+## Last good editor and restarts
+
+`garnet edit` compiles the editor into a `staging` directory and moves a
+successful build over the editor executable. A build becomes the last good
+editor (`<executable>.last-good`) once it has run for 5 seconds or exited
+without failing.
+
+- **A rebuild fails.** The compiler output goes to
+  `.garnet/editor-build-errors.log`, and the last good editor starts with
+  `GARNET_EDITOR_BUILD_ERRORS` naming that log. Without a last good editor,
+  `garnet edit` fails as before. A successful build removes the old log.
+- **A new build crashes at startup.** If the new editor is killed by a signal
+  or exits non-zero within 5 seconds, and a different last good editor exists,
+  the last good editor starts once. `GARNET_EDITOR_BUILD_ERRORS` then names
+  `.garnet/editor-crash.log`, which describes the crash. A broken plugin
+  therefore can't take the editor down.
+- **The editor exits with code 75** (`Garnet::CLI::EDITOR_RESTART_EXIT`).
+  `garnet edit` rebuilds the editor and starts it again with the same
+  arguments and profile. This is how the editor's "Rebuild Editor" works.
+  Any other exit code ends `garnet edit` with that code.
+
+The variable names and the exit code are constants in
+`src/garnet-cli/editor_profile.cr`. `garnet-cli/project` requires that file,
+so the editor can use the constants.
 
 `crystal spec` in this directory runs the specs. They need no other shards.

@@ -16,7 +16,10 @@ module Garnet::CLI
     Project commands (run inside a project, or pass --project DIR):
       new NAME [--dir DIR] [--app-id ID]   Create a project
       run [--target T] [--release] [-- ARGS]
-      edit [--target T] [--release] [SCENE] [-- ARGS]
+      edit [--target T] [--release] [--profile NAME] [SCENE] [-- ARGS]
+                                            Open the editor; NAME is one of editor.profiles
+                                            (default editor.profile). Falls back to the last
+                                            good editor build when a rebuild fails
       scene [--target T] [--release] COMMAND
                                             Run a scene command in the project's editor build:
                                             list | validate | apply FILE [--dry-run] | build PROFILE |
@@ -242,12 +245,16 @@ module Garnet::CLI
     project_dir = nil
     target = nil
     release = false
-    rest = parse(own, "garnet edit [--target T] [--release] [SCENE] [-- ARGS]") do |options|
+    profile_name = nil
+    rest = parse(own, "garnet edit [--target T] [--release] [--profile NAME] [SCENE] [-- ARGS]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised editor build") { release = true }
+      options.on("--profile NAME", "Editor role profile from editor.profiles") { |value| profile_name = value }
     end
-    Builder.new(load_project(project_dir), target).edit(rest + program, release)
+    project = load_project(project_dir)
+    profile = project.select_editor_profile(profile_name)
+    Builder.new(project, target).edit(rest + program, release, profile)
   end
 
   # `garnet scene` options come before the scene command; everything from

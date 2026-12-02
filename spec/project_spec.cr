@@ -112,6 +112,96 @@ describe Garnet::CLI::Project do
     end
   end
 
+  it "reads editor profiles and the default profile" do
+    project = parse(VALID.sub(%("icon": "icon.icns",), <<-JSON))
+      "icon": "icon.icns",
+      "editor": {
+        "profiles": {
+          "level": {"label": "Level design", "modes": ["scenes", "assets"], "plugins": ["waypoints"]},
+          "code": {"modes": ["code"]},
+          "everything": {}
+        },
+        "profile": "level"
+      },
+      JSON
+    project.editor_profiles.map(&.name).should eq %w[level code everything]
+    level = project.editor_profile?("level").should_not be_nil
+    level.label.should eq "Level design"
+    level.display_name.should eq "Level design"
+    level.modes.should eq %w[scenes assets]
+    level.plugins.should eq %w[waypoints]
+    level.mode?("code").should be_false
+    level.plugin?("waypoints").should be_true
+    code = project.editor_profile?("code").should_not be_nil
+    code.label.should be_nil
+    code.display_name.should eq "code"
+    code.plugins.should be_empty
+    code.plugin?("anything").should be_true
+    everything = project.editor_profile?("everything").should_not be_nil
+    everything.mode?("data").should be_true
+    project.editor_profile?("missing").should be_nil
+    project.default_editor_profile.should eq "level"
+  end
+
+  it "has no editor profiles by default" do
+    project = parse(VALID)
+    project.editor_profiles.should be_empty
+    project.default_editor_profile.should be_nil
+    project.select_editor_profile.should be_nil
+  end
+
+  it "selects the requested editor profile, else the default" do
+    project = parse(VALID.sub(%("icon": "icon.icns",), %("icon": "icon.icns", "editor": {"profiles": {"level": {}, "code": {}}, "profile": "code"},)))
+    project.select_editor_profile.try(&.name).should eq "code"
+    project.select_editor_profile("level").try(&.name).should eq "level"
+    expect_raises(Garnet::CLI::Error, %(no editor profile "art"; profiles are level, code)) do
+      project.select_editor_profile("art")
+    end
+    expect_raises(Garnet::CLI::Error, /defines no editor profiles/) { parse(VALID).select_editor_profile("art") }
+  end
+
+  it "validates editor profiles" do
+    broken = VALID.sub(%("icon": "icon.icns",), <<-JSON)
+      "icon": "icon.icns",
+      "editor": {
+        "profiles": {
+          "Level Design": {"modes": ["scenes"]},
+          "code": {"modes": "code", "plugins": ["a", "a", ""], "label": " ", "colour": 1},
+          "art": []
+        },
+        "profile": "music"
+      },
+      JSON
+    problems(broken).should eq [
+      "editor.profiles.Level Design: names use lower-case letters, digits, '-' and '_'",
+      "editor.profiles.code.colour: unknown field",
+      "editor.profiles.code.label: must not be blank",
+      "editor.profiles.code.modes: expected an array of strings",
+      "editor.profiles.code.plugins: ids must not be blank",
+      "editor.profiles.code.plugins: \"a\" is listed twice",
+      "editor.profiles.art: expected an object with \"modes\" and \"plugins\"",
+      "editor.profile: \"music\" is not one of the profiles (Level Design, code)",
+    ]
+    problems(VALID.sub(%("icon": "icon.icns",), %("icon": "icon.icns", "editor": {"profiles": [], "profile": "x"},))).should eq [
+      "editor.profiles: expected an object mapping profile names to {\"label\", \"modes\", \"plugins\"}",
+      "editor.profile: \"x\" needs editor.profiles to define it",
+    ]
+  end
+
+  it "rejects an unknown garnet edit --profile before building" do
+    with_tree({
+      "garnet.project.json" => {
+        "schema" => 1, "name" => "Profiles", "app_id" => "org.example.profiles", "scenes" => {"start" => "main"},
+        "editor" => {"profiles" => {"level" => {"modes" => ["scenes"]}, "code" => {"modes" => ["code"]}}},
+        "targets" => {"desktop" => {} of String => String},
+      }.to_json,
+    }) do |root|
+      errors = IO::Memory.new
+      Garnet::CLI.run(["edit", "--project", root, "--profile", "art"], IO::Memory.new, errors).should eq 1
+      errors.to_s.should contain(%(no editor profile "art"; profiles are level, code))
+    end
+  end
+
   it "reports malformed JSON" do
     expect_raises(Garnet::CLI::ProjectError, /not valid JSON/) { parse("{") }
   end
