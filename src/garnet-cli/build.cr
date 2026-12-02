@@ -1,5 +1,6 @@
 require "./context"
 require "./unwind"
+require "./timings"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -48,10 +49,14 @@ module Garnet::CLI
     # Whether the compiler reports errors as JSON (`crystal build -f json`),
     # for `garnet build --json`.
     property? compiler_json = false
+    # Whether `#build` records compile timings (`crystal build --stats`) to
+    # `#timings_path`, for `garnet build --timings`.
+    property? timings = false
 
     def compile_arguments(entry : String, output : String, release : Bool) : Array(String)
       arguments = ["build", entry, "-o", output]
       arguments.concat(["-f", "json"]) if compiler_json?
+      arguments << "--stats" if timings?
       arguments << "--release" if release
       arguments << target.backend_flag
       arguments.concat(target.flags)
@@ -190,12 +195,29 @@ module Garnet::CLI
       context.build_natives(graph)
       environment = context.environment(graph, File.join(project_state, "cache", target.name))
       context.output.puts "garnet: building #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
+      started = Time.instant
+      transcript = IO::Memory.new
       if dwarf_unwind?
-        link_with_dwarf_unwind(entry, output, release, environment)
+        link_with_dwarf_unwind(entry, output, release, environment, extra_flags: timings? ? ["--stats"] : [] of String,
+          transcript: transcript)
       else
-        run!("crystal", compile_arguments(entry, output, release), environment)
+        run!("crystal", compile_arguments(entry, output, release), environment, transcript: timings? ? transcript : nil)
       end
+      write_timings(transcript.to_s, release, (Time.instant - started).total_seconds) if timings?
       output
+    end
+
+    # Where `#build` writes compile timings for *release* builds of this target.
+    def timings_path(release : Bool) : String
+      File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}", "timings.json")
+    end
+
+    private def write_timings(transcript : String, release : Bool, seconds : Float64) : Nil
+      path = timings_path(release)
+      Dir.mkdir_p(File.dirname(path))
+      document = Timings.document(transcript, project: project.name, target: target.name, release: release, seconds: seconds)
+      File.write(path, document.to_pretty_json)
+      context.output.puts "garnet: compile timings written to #{path}"
     end
 
     @dwarf_unwind : Bool?
@@ -226,7 +248,7 @@ module Garnet::CLI
     # Compiles *entry* to LLVM IR, compiles that with `llc --emit-dwarf-unwind=always`
     # and links it with `-no_compact_unwind` into *output*. See `Unwind`.
     def link_with_dwarf_unwind(entry : String, output : String, release : Bool, environment : Hash(String, String),
-                               *, extra_flags : Array(String) = [] of String) : Nil
+                               *, extra_flags : Array(String) = [] of String, transcript : IO? = nil) : Nil
       major, host = Unwind.crystal_toolchain(capture("crystal", ["--version"]))
       llc = Unwind.find_llc(major)
       work = File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}-dwarf-unwind")
@@ -235,6 +257,7 @@ module Garnet::CLI
       flags = [target.backend_flag] + target.flags + extra_flags
       printed = capture("crystal", Unwind.compile_arguments(entry, base, host, release, flags,
         Builder.host_link_flags + target.link_flags), environment)
+      transcript.try &.print(printed)
       run!(llc, Unwind.llc_arguments(base, release))
       run!("sh", ["-c", Unwind.link_command(printed, base, output)])
     end
@@ -328,9 +351,10 @@ module Garnet::CLI
       app
     end
 
-    private def run!(command : String, arguments : Array(String), environment = {} of String => String) : Nil
+    private def run!(command : String, arguments : Array(String), environment = {} of String => String, *, transcript : IO? = nil) : Nil
+      sink = transcript ? IO::MultiWriter.new(context.output, transcript) : context.output
       status = Process.run(command, arguments, env: environment, chdir: project.dir,
-        output: context.output, error: context.output)
+        output: sink, error: context.output)
       raise Error.new("#{command} #{arguments.first} failed (exit #{status.exit_code? || "signal"})") unless status.success?
     rescue error : File::NotFoundError
       raise Error.new("Cannot run #{command}: #{error.message}")

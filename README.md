@@ -19,6 +19,13 @@ first use. See `docs/getting-started.md` for the workflow and
 | `src/garnet-cli/requires.cr` | require scanning for `deps check` |
 | `src/garnet-cli/unwind.cr` | DWARF-unwind linking for macOS builds that mix more than three exception runtimes (see `docs/project.md`) |
 | `src/garnet-cli/build.cr`, `bundle.cr`, `doctor.cr`, `scaffold.cr` | commands, including the generated game and editor runners and `garnet scene` (headless scene commands run in the editor build) |
+| `src/garnet-cli/timings.cr` | compile timings from `crystal build --stats` |
 | `templates/new/` | files written by `garnet new` |
+
+`garnet build --timings` records how long each compiler phase took, the
+compiler's memory after it, and how many object files were reused, in
+`.garnet/build/<target>-<debug|release>/timings.json`. With `--json` the
+result includes the same timings. The editor passes `--timings` on every
+build and shows the last build's phases in its Diagnostics panel.
 
 `crystal spec` in this directory runs the specs. They need no other shards.
