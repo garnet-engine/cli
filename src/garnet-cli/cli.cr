@@ -4,6 +4,8 @@ require "./doctor"
 require "./requires"
 require "./scaffold"
 require "./tools"
+require "./report"
+require "./project_schema"
 
 module Garnet::CLI
   VERSION = {{ `sed -n 's/^version: //p' #{__DIR__}/../../shard.yml`.chomp.stringify }}
@@ -17,12 +19,13 @@ module Garnet::CLI
       edit [--target T] [--release] [SCENE] [-- ARGS]
       scene [--target T] [--release] COMMAND
                                             Run a scene command in the project's editor build:
-                                            list | validate | apply FILE [--dry-run] | build PROFILE,
-                                            each with [--scene ID]; prints JSON
-      build [--target T] [--release] [-o FILE]
+                                            list | validate | apply FILE [--dry-run] | build PROFILE |
+                                            schema scene|operations, each with [--scene ID]; prints JSON
+      build [--target T] [--release] [-o FILE] [--json]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
-      validate                              Check garnet.project.json
+      validate [--json]                     Check garnet.project.json
+      schema project                        Print the JSON Schema of garnet.project.json
 
     Assets:
       shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
@@ -98,6 +101,7 @@ module Garnet::CLI
     when "natives"  then natives(arguments, output)
     when "deps"     then deps(arguments, output)
     when "shaders"  then shaders(arguments)
+    when "schema"   then schema(arguments, output)
     else
       errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
       2
@@ -156,13 +160,51 @@ module Garnet::CLI
     target = nil
     release = false
     out_file = nil
-    parse(arguments, "garnet build [--target T] [--release] [-o FILE]") do |options|
+    json = false
+    parse(arguments, "garnet build [--target T] [--release] [-o FILE] [--json]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised build") { release = true }
       options.on("-o FILE", "--output FILE", "Output path") { |value| out_file = value }
+      options.on("--json", "Print one JSON result, with compiler errors by file, line and column") { json = true }
     end
+    return build_json(project_dir, target, release, out_file, output) if json
     output.puts Builder.new(load_project(project_dir), target).build(release, out_file)
+    0
+  end
+
+  # `garnet build --json`: build output is captured and summarized as
+  # `{success, project, target, release, output | problems, log}`.
+  private def self.build_json(project_dir, target, release, out_file, output) : Int32
+    log = IO::Memory.new
+    project = load_project(project_dir)
+    builder = Builder.new(project, target, Context.open(project, output: log))
+    builder.compiler_json = true
+    started = Time.instant
+    result = {"project" => JSON::Any.new(project.name), "target" => JSON::Any.new(builder.target.name), "release" => JSON::Any.new(release)}
+    begin
+      path = builder.build(release, out_file)
+      result["success"] = JSON::Any.new(true)
+      result["output"] = JSON::Any.new(path)
+      status = 0
+    rescue error : Error
+      problems = Report.compiler_errors(log.to_s)
+      problems = [Report::Problem.new("build_failed", error.message || "Build failed")] if problems.empty?
+      result["success"] = JSON::Any.new(false)
+      result["problems"] = JSON.parse(problems.to_json)
+      result["log"] = JSON::Any.new(Report.tail(log.to_s))
+      status = 1
+    end
+    result["seconds"] = JSON::Any.new((Time.instant - started).total_seconds.round(2))
+    output.puts result.to_json
+    status
+  end
+
+  private def self.schema(arguments, output) : Int32
+    unless arguments == ["project"]
+      raise OptionParser::InvalidOption.new("garnet schema needs a format: project (scene and operation schemas come from `garnet scene schema`)")
+    end
+    output.puts ProjectSchema.build.to_pretty_json
     0
   end
 
@@ -206,7 +248,7 @@ module Garnet::CLI
       split += SCENE_OPTIONS[flag] ? 2 : 1
     end
     command = arguments[split..]? || [] of String
-    raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run] or build PROFILE") if command.empty?
+    raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run], build PROFILE or schema scene|operations") if command.empty?
     project_dir = nil
     target = nil
     release = false
@@ -250,9 +292,12 @@ module Garnet::CLI
 
   private def self.validate(arguments, output) : Int32
     project_dir = nil
-    parse(arguments, "garnet validate [--project DIR]") do |options|
+    json = false
+    parse(arguments, "garnet validate [--project DIR] [--json]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--json", "Print one JSON result with each problem's path") { json = true }
     end
+    return validate_json(project_dir, output) if json
     project = load_project(project_dir)
     context = Context.open(project)
     project.targets.each_value do |target|
@@ -261,6 +306,28 @@ module Garnet::CLI
     end
     output.puts "#{File.join(project.dir, Project::FILENAME)} is valid (schema #{Project::SCHEMA_VERSION})"
     0
+  end
+
+  # `garnet validate --json`: `{valid, file, targets}` or `{valid: false, problems}`.
+  private def self.validate_json(project_dir, output) : Int32
+    dir = project_dir || ENV["GARNET_PROJECT"]? || Project.find(Dir.current)
+    file = dir.try { |path| File.join(path, Project::FILENAME) }
+    begin
+      project = load_project(project_dir)
+      context = Context.open(project, output: IO::Memory.new)
+      targets = project.targets.values.to_h do |target|
+        {target.name, JSON::Any.new((context.graph([project.root(target)], strict: true).shards.size - 1).to_i64)}
+      end
+      output.puts({"valid" => JSON::Any.new(true), "file" => JSON::Any.new(file), "schema" => JSON::Any.new(Project::SCHEMA_VERSION.to_i64),
+                   "targets" => JSON::Any.new(targets)}.to_json)
+      0
+    rescue error : ProjectError
+      output.puts({"valid" => false, "file" => file, "problems" => Report.manifest_problems(error, file || Project::FILENAME)}.to_json)
+      1
+    rescue error : Error
+      output.puts({"valid" => false, "file" => file, "problems" => [Report::Problem.new("invalid_project", error.message || "Invalid project", file: file)]}.to_json)
+      1
+    end
   end
 
   # Runs the shader compiler tool, which `ToolBuilder` builds on first use.

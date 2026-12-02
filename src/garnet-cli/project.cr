@@ -69,6 +69,18 @@ module Garnet::CLI
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
     TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins"}
+    # Value formats, shared by the parser and `ProjectSchema`.
+    APP_ID     = "^[A-Za-z][A-Za-z0-9-]*(\\.[A-Za-z0-9-]+)+$"
+    VERSION    = "^\\d+\\.\\d+\\.\\d+$"
+    BUILD      = "^\\d+(\\.\\d+)*$"
+    EXECUTABLE = "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+    TARGET     = "^[a-z0-9][a-z0-9_-]*$"
+
+    # Whether all of *text* matches *pattern*, one of the `^...$` formats
+    # above (anchored strictly, unlike `$`, which accepts a trailing newline).
+    def self.full_match?(text : String, pattern : String) : Bool
+      text.matches?(Regex.new("\\A(?:#{pattern[1...-1]})\\z"))
+    end
 
     # Directory containing the project file. Absolute.
     getter dir : String
@@ -262,15 +274,15 @@ module Garnet::CLI
         name = string(object, "name", required: true) || ""
         problems << "name: must not be blank" if name.blank? && object.has_key?("name")
         app_id = string(object, "app_id", required: true) || ""
-        if object.has_key?("app_id") && !app_id.matches?(/\A[A-Za-z][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+\z/)
+        if object.has_key?("app_id") && !Project.full_match?(app_id, APP_ID)
           problems << "app_id: expected a reverse-DNS identifier such as org.example.game"
         end
         version = string(object, "version") || "0.1.0"
-        problems << "version: expected MAJOR.MINOR.PATCH" unless version.matches?(/\A\d+\.\d+\.\d+\z/)
+        problems << "version: expected MAJOR.MINOR.PATCH" unless Project.full_match?(version, VERSION)
         build = string(object, "build") || "1"
-        problems << "build: expected digits and dots" unless build.matches?(/\A\d+(\.\d+)*\z/)
+        problems << "build: expected digits and dots" unless Project.full_match?(build, BUILD)
         executable = string(object, "executable") || name.gsub(/[^A-Za-z0-9]/, "")
-        if !name.blank? && !executable.matches?(/\A[A-Za-z0-9][A-Za-z0-9_.-]*\z/)
+        if !name.blank? && !Project.full_match?(executable, EXECUTABLE)
           problems << "executable: expected letters, digits, '_', '.' or '-'"
         end
         handlers = handler_list(object["handlers"]?)
@@ -435,7 +447,7 @@ module Garnet::CLI
         end
         object.each do |name, value|
           prefix = "targets.#{name}."
-          unless name.matches?(/\A[a-z0-9][a-z0-9_-]*\z/)
+          unless Project.full_match?(name, TARGET)
             problems << "targets.#{name}: names use lower-case letters, digits, '-' and '_'"
           end
           fields = value.as_h?
