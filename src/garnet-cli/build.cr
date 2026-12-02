@@ -152,7 +152,7 @@ module Garnet::CLI
     # failed build leaves the previous editor in place. A failed build
     # raises `EditorBuildFailed` holding everything the build printed.
     def build_editor(release : Bool = false, output : String? = nil) : String
-      raise Error.new("garnet edit supports desktop targets; #{target.name} is #{target.platform}") if target.ios?
+      raise Error.new("garnet edit supports desktop targets; #{target.name} is #{target.platform}") unless target.platform == "desktop"
       ed_output = File.expand_path(output || editor_output(release))
       staged = File.join(File.dirname(ed_output), "staging", File.basename(ed_output))
       Dir.mkdir_p(File.dirname(staged))
@@ -263,6 +263,7 @@ module Garnet::CLI
     # Builds the target and returns the executable (or, for iOS, the .app).
     def build(release : Bool = false, output : String? = nil) : String
       return build_ios(release, output) if target.ios?
+      return build_web(release, output) if target.web?
       output = File.expand_path(output || default_output(release))
       Dir.mkdir_p(File.dirname(output))
       context.build_natives(graph)
@@ -337,7 +338,7 @@ module Garnet::CLI
 
     # Builds then runs the target with *arguments*, returning its exit status.
     def run(arguments : Array(String), release : Bool = false) : Int32
-      raise Error.new("garnet run supports desktop targets; use garnet build for #{target.name}") if target.ios?
+      raise Error.new("garnet run supports desktop targets; use garnet build for #{target.name}") unless target.platform == "desktop"
       executable = build(release)
       status = Process.run(executable, arguments, chdir: project.dir, input: Process::Redirect::Inherit,
         output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
@@ -384,6 +385,51 @@ module Garnet::CLI
     # Cross-compiles for iOS and links an unsigned .app, as
     # scripts/build-ios-example does. Needs Xcode and `GARNET_IOS_GC_SOURCE`.
     # Shard natives are not cross-built; list iOS archives in the target's `link`.
+    # Builds the web target into a directory of static files (`index.html`,
+    # the `.wasm` and the bundled data) with the Garnet checkout's `web`
+    # package, and returns the directory. Serve it over HTTP to play.
+    def build_web(release : Bool, output : String?) : String
+      script = web_script
+      directory = File.expand_path(output || File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}"))
+      context.output.puts "garnet: building #{project.name} for the web (#{target.name}, #{release ? "release" : "debug"})"
+      run!(script, web_arguments(release, directory), web_environment)
+      directory
+    end
+
+    # Tells `web/build-game` where the game's shards are: their sources, and
+    # the native sources of the audio, Box2D and Rapier shards it compiles
+    # for Emscripten. Works for shards fetched outside the checkout too.
+    def web_environment : Hash(String, String)
+      environment = {"GARNET_WEB_CRYSTAL_PATH" => context.crystal_path(graph)}
+      {"garnet-audio" => "AUDIO", "garnet-physics" => "PHYSICS", "garnet-physics3d" => "PHYSICS3D"}.each do |shard, key|
+        graph.shards.find(&.name.==(shard)).try { |found| environment["GARNET_WEB_#{key}_DIR"] = found.dir }
+      end
+      environment
+    end
+
+    # The `web/build-game` arguments for this web target.
+    def web_arguments(release : Bool, directory : String) : Array(String)
+      arguments = [] of String
+      arguments << "--debug" unless release
+      arguments << "--title" << (target.title || project.name)
+      target.preload.each do |item|
+        source, _, destination = item.partition('@')
+        arguments << "--preload" << "#{project.path(source)}@#{destination}"
+      end
+      target.shell.try { |shell| arguments << "--shell" << project.path(shell) }
+      target.flags.each { |flag| arguments << "--crystal-flag" << flag }
+      arguments << "--crystal-flag" << target.backend_flag
+      arguments << entry << directory
+    end
+
+    # The checkout's `web/build-game`.
+    private def web_script : String
+      script = File.join(context.workspace.root, "web", "build-game")
+      return script if File::Info.executable?(script)
+      raise Error.new("Web builds need the web package (garnet-engine/web) in the Garnet checkout at #{File.dirname(script)}; " \
+                      "run `garnet doctor web` to check the toolchain")
+    end
+
     def build_ios(release : Bool, output : String?) : String
       {% unless flag?(:darwin) %}
         raise Error.new("iOS builds require macOS and Xcode")

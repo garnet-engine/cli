@@ -13,7 +13,7 @@ module Garnet::CLI
       SemanticVersion.parse(match[1]) >= minimum
     end
 
-    # *scopes* narrows optional checks: `vulkan`, `ios`. Empty checks everything.
+    # *scopes* narrows optional checks: `vulkan`, `ios`, `web`. Empty checks everything.
     def initialize(@scopes : Array(String) = [] of String)
     end
 
@@ -41,6 +41,7 @@ module Garnet::CLI
           "Install the LunarG Vulkan SDK and export VULKAN_SDK, for Vulkan targets")
         results << tool("glslangValidator", ["--version"], false, "Compiles renderer-vulkan shaders; part of the Vulkan SDK")
       end
+      web_checks(results) if wants?("web")
       {% if flag?(:darwin) %}
         if wants?("ios")
           xcode = version("xcode-select", ["-p"])
@@ -55,6 +56,16 @@ module Garnet::CLI
         results << tool("codesign", ["--help"], false, "Signs macOS bundles; part of the Xcode command-line tools", accept_failure: true)
       {% end %}
       results
+    end
+
+    # The Emscripten toolchain `garnet build` uses for web targets.
+    private def web_checks(results : Array(Check)) : Nil
+      results << tool("emcc", ["--version"], false, "Builds web targets: brew install emscripten (or the emsdk)")
+      results << tool("cargo", ["--version"], false, "Builds the web physics3d library (https://rustup.rs)") unless results.any?(&.name.==("cargo"))
+      results << tool("curl", ["--version"], false, "Fetches the web build's third-party sources")
+      rustup = version("rustup", ["target", "list", "--installed"])
+      results << Check.new("rust wasm32-unknown-emscripten", !rustup.nil? && rustup.includes?("wasm32-unknown-emscripten"), rustup ? "installed targets: #{rustup.lines.map(&.strip).join(", ")}" : "rustup not found", false,
+        "rustup target add wasm32-unknown-emscripten")
     end
 
     # Prints the checks to *io*; returns whether every required check passed.
