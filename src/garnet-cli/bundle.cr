@@ -297,12 +297,12 @@ module Garnet::CLI
       String.build do |io|
         io << "require \"garnet-content\"\n"
         requires.each { |name| io << "require " << name.inspect << '\n' }
-        io << <<-CRYSTAL
+        io << <<-'CRYSTAL'
           database = Garnet::Content::AssetDatabase.new(ARGV[0], platforms: ARGV[2..])
           database.register_defaults
           database.scan
           manifest = database.stage(ARGV[1])
-          puts "garnet: staged \#{manifest.assets.size} imported assets"
+          puts "garnet: staged #{manifest.assets.size} imported assets"
 
           CRYSTAL
       end
