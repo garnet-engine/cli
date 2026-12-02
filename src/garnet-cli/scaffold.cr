@@ -16,6 +16,7 @@ module Garnet::CLI
       "spec/__FILE___spec.cr"                  => {{ read_file("#{__DIR__}/../../templates/new/spec.cr.template") }},
       ".gitignore"                             => {{ read_file("#{__DIR__}/../../templates/new/gitignore.template") }},
       "README.md"                              => {{ read_file("#{__DIR__}/../../templates/new/README.md.template") }},
+      "shard.yml"                              => {{ read_file("#{__DIR__}/../../templates/new/shard.yml.template") }},
     }
 
     # Names derived from a project name: display name, Crystal module, file stem.

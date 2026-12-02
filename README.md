@@ -29,6 +29,11 @@ compiler's memory after it, and how many object files were reused, in
 result includes the same timings. The editor passes `--timings` on every
 build and shows the last build's phases in its Diagnostics panel.
 
+`garnet new` also writes a `shard.yml` whose `crystalline.main` names the
+handler file. crystalline (the editor Code mode's language server) needs it
+to know what to type-check. The game's dependencies stay in
+`garnet.project.json`; a project `shard.yml` only adds the shards it lists.
+
 ## Editor profiles
 
 `editor.profiles` in `garnet.project.json` names sets of editor modes and
