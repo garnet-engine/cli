@@ -21,6 +21,10 @@ module Garnet::CLI
                                             Run a scene command in the project's editor build:
                                             list | validate | apply FILE [--dry-run] | build PROFILE |
                                             schema scene|operations, each with [--scene ID]; prints JSON
+      asset [--target T] [--release] COMMAND
+                                            Run an asset command in the project's editor build:
+                                            list [--kind K] | import PATH [--kind K] [--id ID] |
+                                            move ID PATH | reimport ID | settings ID [KEY=VALUE ...]; prints JSON
       build [--target T] [--release] [-o FILE] [--json] [--timings]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
@@ -93,6 +97,7 @@ module Garnet::CLI
     when "run"      then run_project(arguments)
     when "edit"     then edit_project(arguments)
     when "scene"    then scene(arguments)
+    when "asset"    then asset(arguments)
     when "test"     then test(arguments)
     when "bundle"   then bundle(arguments, output)
     when "validate" then validate(arguments, output)
@@ -266,6 +271,27 @@ module Garnet::CLI
     end
     raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
     Builder.new(load_project(project_dir), target).scene(command, release)
+  end
+
+  # `garnet asset ...`: the asset commands of the editor build's headless
+  # mode (see `Editor::Headless`), with the project's importers linked.
+  private def self.asset(arguments) : Int32
+    split = 0
+    while (flag = arguments[split]?) && SCENE_OPTIONS.has_key?(flag)
+      split += SCENE_OPTIONS[flag] ? 2 : 1
+    end
+    command = arguments[split..]? || [] of String
+    raise Error.new("garnet asset needs a command: list, import PATH, move ID PATH, reimport ID or settings ID [KEY=VALUE ...]") if command.empty?
+    project_dir = nil
+    target = nil
+    release = false
+    extra = parse(arguments[0, split], "garnet asset [--project DIR] [--target T] [--release] COMMAND") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--release", "Optimised editor build") { release = true }
+    end
+    raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
+    Builder.new(load_project(project_dir), target).scene(["asset"] + command, release)
   end
 
   private def self.test(arguments) : Int32
