@@ -174,7 +174,11 @@ Windows 10 or 11 machine without installing the Visual C++ Redistributable.
 A project's `dependencies` name shards without a source. Garnet's own shards
 (`garnet-<name>`, and bindings such as `harfbuzz` or `lib_stb_image`) that
 are not in the checkout or on `GARNET_SHARD_PATH` are fetched from their
-`garnet-engine` repository on GitHub into `.garnet/deps`.
+`garnet-engine` repository on GitHub into `.garnet/deps`. Fetched shards
+stay at the commit they were cloned at. Run `garnet deps update` to bring
+those that track a branch up to date. Shards pinned to a commit or tag stay
+where they are, and native libraries whose sources changed rebuild on the
+next build.
 
 `CRYSTAL_PATH`, `GARNET_SHARD_PATH` and the output of `garnet env --plain`
 use `;` separators on Windows. `shards install` runs a shard's
