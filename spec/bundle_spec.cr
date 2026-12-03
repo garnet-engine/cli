@@ -49,7 +49,7 @@ describe Garnet::CLI::Doctor do
     names.should contain("emcc")
     names.should contain("rust wasm32-unknown-emscripten")
     names.none?(&.starts_with?("pkg-config")).should be_true
-    Garnet::CLI::Doctor.new(["vulkan"]).checks.map(&.name).should contain("pkg-config glfw3")
+    Garnet::CLI::Doctor.new(["vulkan"]).checks.map(&.name).should contain({{ flag?(:win32) ? "GLFW (glfw3dll.lib)" : "pkg-config glfw3" }})
   end
 end
 

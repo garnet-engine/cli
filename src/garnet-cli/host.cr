@@ -31,11 +31,21 @@ module Garnet::CLI
       {% end %}
     end
 
-    # Whether *path* is *dir* or lies inside it. Both are expanded first.
+    # Whether *path* is *dir* or lies inside it. Both are expanded first,
+    # and compared by component (ignoring case on Windows).
     def self.inside?(path : String, dir : String) : Bool
-      path = File.expand_path(path)
-      dir = File.expand_path(dir)
-      path == dir || path.starts_with?(dir.ends_with?(File::SEPARATOR) ? dir : "#{dir}#{File::SEPARATOR}")
+      path_parts = components(path)
+      dir_parts = components(dir)
+      path_parts.size >= dir_parts.size && path_parts[0, dir_parts.size] == dir_parts
+    end
+
+    private def self.components(path : String) : Array(String)
+      parts = Path[File.expand_path(path)].normalize.parts
+      {% if flag?(:win32) %}
+        parts.map(&.downcase)
+      {% else %}
+        parts
+      {% end %}
     end
 
     # Runs *command* through the host shell: `cmd.exe` on Windows (as
