@@ -189,6 +189,12 @@ module Garnet::CLI
       assets = stage_assets(work)
       manifest = target.manifest.try { |path| project.path(path) } || File.join(work, "AndroidManifest.xml")
       File.write(manifest, Android.manifest(project, target)) unless target.manifest
+      if target.manifest
+        text = File.read(manifest)
+        Android.permission_names(project).reject { |name| text.includes?(name) }.each do |name|
+          builder.context.output.puts "garnet: warning: #{target.manifest} doesn't declare #{name}, which #{Project::FILENAME} permissions asks for"
+        end
+      end
       base = File.join(work, "base.apk")
       builder.run!(*tool(tools, "aapt2", Android.aapt2_arguments(manifest, jar, assets, base)))
       unaligned = File.join(work, "unaligned.apk")

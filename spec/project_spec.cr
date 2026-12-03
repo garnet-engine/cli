@@ -129,6 +129,20 @@ describe Garnet::CLI::Project do
     errors.to_s.should contain "--session needs --profiling"
   end
 
+  it "reads opted-in permissions with their usage descriptions" do
+    parse(VALID).permissions.should be_empty
+    parse(VALID).microphone_usage.should be_nil
+    voice = parse(VALID.sub(%("default_target": "desktop"), %("default_target": "desktop", "permissions": {"microphone": "Voice chat"})))
+    voice.microphone_usage.should eq "Voice chat"
+    problems(VALID.sub(%("default_target": "desktop"), %("default_target": "desktop", "permissions": ["microphone"]))).should eq [
+      "permissions: expected an object mapping microphone to a usage description",
+    ]
+    problems(VALID.sub(%("default_target": "desktop"), %("default_target": "desktop", "permissions": {"camera": "x", "microphone": " "}))).should eq [
+      "permissions.camera: unknown permission; known: microphone",
+      "permissions.microphone: expected the usage description shown when the system asks the player",
+    ]
+  end
+
   it "passes a web target's settings to the web package's build" do
     dir = File.tempname("garnet-web-project")
     Dir.mkdir_p(File.join(dir, "assets"))

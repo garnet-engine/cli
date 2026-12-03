@@ -309,7 +309,7 @@ module Garnet::CLI
             android:versionCode="#{version_code(project.build)}"
             android:versionName="#{escape(project.version)}">
           <uses-sdk android:minSdkVersion="#{target.min_sdk}" android:targetSdkVersion="#{target.target_sdk}" />
-          <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+          <uses-feature android:glEsVersion="0x00030000" android:required="true" />#{permissions(project)}
           <application android:label="#{label}" android:hasCode="false" android:extractNativeLibs="true"
               android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
             <activity android:name="android.app.NativeActivity"
@@ -328,6 +328,16 @@ module Garnet::CLI
         </manifest>
 
         XML
+    end
+
+    # The Android permissions *project* opted into, such as `RECORD_AUDIO`
+    # for `permissions.microphone`.
+    def self.permission_names(project : Project) : Array(String)
+      project.microphone_usage ? ["android.permission.RECORD_AUDIO"] : [] of String
+    end
+
+    private def self.permissions(project : Project) : String
+      permission_names(project).join { |name| %(\n  <uses-permission android:name="#{name}" />) }
     end
 
     # A Java package name from a reverse-DNS app id: dashes become

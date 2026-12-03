@@ -545,7 +545,8 @@ module Garnet::CLI
       target.link.each { |item| link << (item.starts_with?('-') ? item : project.path(item)) }
       link.concat(["-lobjc", "-liconv", "-o", File.join(app, project.executable)])
       run!("xcrun", link)
-      File.copy(project.path(target.info_plist.not_nil!), File.join(app, "Info.plist"))
+      plist = File.read(project.path(target.info_plist.not_nil!))
+      File.write(File.join(app, "Info.plist"), Bundler.add_usage_descriptions(plist, project))
       run!("plutil", ["-lint", File.join(app, "Info.plist")])
       app
     end
