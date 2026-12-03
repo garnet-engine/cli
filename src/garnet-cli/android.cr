@@ -169,6 +169,19 @@ module Garnet::CLI
         CRYSTAL
     end
 
+    # Flags cross-compiles on Windows hosts add. The standard library picks
+    # PCRE or PCRE2 for `Regex` with a macro-time shell command (`hash
+    # pkg-config && …`), which Windows can't run, so PCRE2 (the library this
+    # build compiles) is selected outright.
+    WINDOWS_COMPILE_FLAGS = ["-Duse_pcre2"]
+
+    # `PATH` for cross-compiles on Windows hosts: the `pkg-config` stand-in
+    # in *shim*, then MSYS2's tools (when *msys2* is installed), whose `sh`
+    # runs the OpenSSL bindings' macro-time version checks, then *path*.
+    def self.compile_path(shim : String, msys2 : String?, path : String?) : String
+      [shim, msys2.try { |root| File.join(root, "usr", "bin") }, path].compact.join(';')
+    end
+
     # `crystal build` arguments that cross-compile *entry* to `<object>.o`.
     def self.crystal_arguments(entry : String, object : String, target : ProjectTarget, release : Bool) : Array(String)
       arguments = ["build", entry, "--cross-compile", "--target", triple(target.min_sdk), target.backend_flag, "-o", object]

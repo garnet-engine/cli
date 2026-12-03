@@ -153,6 +153,12 @@ describe Garnet::CLI::Android do
     end
   end
 
+  it "sets up cross-compiles on Windows hosts" do
+    Garnet::CLI::Android::WINDOWS_COMPILE_FLAGS.should eq ["-Duse_pcre2"]
+    Garnet::CLI::Android.compile_path("C:\\shim", "C:\\msys64", "C:\\Windows").should eq "C:\\shim;#{File.join("C:\\msys64", "usr", "bin")};C:\\Windows"
+    Garnet::CLI::Android.compile_path("C:\\shim", nil, nil).should eq "C:\\shim"
+  end
+
   it "builds OpenSSL in MSYS2's bash on Windows hosts" do
     Garnet::CLI::Android.msys_path("C:\\Android\\ndk\\27.2").should eq "/c/Android/ndk/27.2"
     Garnet::CLI::Android.msys_path("D:/a/b").should eq "/d/a/b"
