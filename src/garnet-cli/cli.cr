@@ -38,7 +38,7 @@ module Garnet::CLI
       shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
 
     Toolchain and workspace:
-      doctor [vulkan|ios|all]               Check installed tools
+      doctor [vulkan|ios|web|android|all]   Check installed tools
       env [SCOPE] [--natives]               Print CRYSTAL_PATH for a scope
       natives [SCOPE] [--force]             Build stale native libraries
       deps graph [SCOPE]                    Print the dependency graph

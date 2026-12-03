@@ -64,6 +64,53 @@ A target with `"platform": "web"` builds the game for browsers
   `wasm32-unknown-emscripten` target.
 - `garnet run` and `garnet edit` only take desktop targets.
 
+## Android builds
+
+A target with `"platform": "android"` builds an arm64 APK with a
+NativeActivity, an EGL window surface and the GL renderer's GLES 3 path.
+No Gradle or Java code is involved:
+
+```json
+"android": {"platform": "android", "entry": "android.cr", "orientation": "landscape"}
+```
+
+- `garnet build --target android [--release]` writes
+  `.garnet/build/<target>-<mode>/<executable>.apk` (or `-o FILE.apk`). Install
+  it with `adb install -r` and start it with
+  `adb shell am start -n <app_id>/android.app.NativeActivity`.
+- The build cross-compiles the game with `crystal build --cross-compile
+  --target aarch64-linux-android<api>`. It then links `libmain.so` from that
+  object, the engine's `native/android/host.c` (or the target's `host`), the
+  NDK's `android_native_app_glue`, and Boehm GC. It also links PCRE2 and
+  OpenSSL when the object uses `Regex` or `Digest`/`OpenSSL`. Each library is
+  cross-built once per workspace under `.garnet/android/`; bdwgc, PCRE2 and
+  OpenSSL are cloned at pinned releases. Set `GARNET_GC_SOURCE` to use your
+  own bdwgc checkout.
+- Packaging: the build generates `AndroidManifest.xml` (`android:hasCode="false"`,
+  one NativeActivity), runs `aapt2 link` against `android.jar`, adds
+  `lib/arm64-v8a/libmain.so`, then runs `zipalign` and `apksigner`.
+- Signing: the debug key lives in `.garnet/android/debug.keystore`, created by
+  `keytool` on first use. To sign release builds with your own key, set
+  `GARNET_ANDROID_KEYSTORE`, `GARNET_ANDROID_KEYSTORE_PASSWORD`,
+  `GARNET_ANDROID_KEY_ALIAS` and, optionally, `GARNET_ANDROID_KEY_PASSWORD`.
+- Game files: the APK's `assets/` holds the staged assets and `resources`,
+  plus a runtime `garnet.project.json`. That file has no build-only fields
+  and keeps only this target. The host copies these files to internal
+  storage on first launch, and again whenever their content hash in
+  `assets/garnet-assets.txt` changes. It exports the directory as
+  `GARNET_PROJECT` and makes it the working directory, so file-based
+  loaders work unchanged.
+- Target fields: `deployment_target` is the minimum API level (default and
+  minimum 29). The other fields are `target_sdk` (default 35),
+  `orientation` (an `android:screenOrientation` value), `manifest` (your own
+  `AndroidManifest.xml`), `host` (your own C host), `link`, `link_flags` and
+  `flags`. The backend is always `gl`.
+- Shard natives are not cross-built; list Android archives in `link`.
+- `garnet doctor android` checks the SDK (`ANDROID_HOME`), the NDK
+  (`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or
+  `$ANDROID_HOME/ndk/*`), build-tools, a platform `android.jar`, Java (for
+  `keytool` and `apksigner`), Perl (to configure OpenSSL) and `adb`.
+
 ## Editor profiles
 
 `editor.profiles` in `garnet.project.json` names sets of editor modes and

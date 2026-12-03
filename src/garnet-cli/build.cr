@@ -2,6 +2,7 @@ require "./context"
 require "./unwind"
 require "./timings"
 require "./editor_session"
+require "./android_build"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -96,11 +97,14 @@ module Garnet::CLI
         io << "require \"garnet-graphics-stb\"\n" if project.dependencies.includes?("garnet-graphics-stb")
         io << "require \"garnet-model-gltf\"\n" if project.dependencies.includes?("garnet-model-gltf")
         io << "require \"garnet-behaviors\"\n" if project.dependencies.includes?("garnet-behaviors")
-        io << "require \"garnet-engine/desktop\"\n"
+        io << "require \"garnet-engine/" << (target.android? ? "android" : "desktop") << "\"\n"
         project.handlers.each do |handler|
           io << "require " << runner_require(project.path(handler), dir).inspect << '\n'
         end
-        io << "\nGarnet::App.run(project_dir: " << project.dir.inspect << ") do |registry|\n"
+        # On Android the host exports the extracted game files' directory
+        # as GARNET_PROJECT, which the runner resolves.
+        project_dir = target.android? ? "nil" : project.dir.inspect
+        io << "\nGarnet::App.run(project_dir: " << project_dir << ") do |registry|\n"
         io << "  registry.register_all\n"
         io << "end\n"
       end
@@ -260,10 +264,12 @@ module Garnet::CLI
       status.exit_code? || 1
     end
 
-    # Builds the target and returns the executable (or, for iOS, the .app).
+    # Builds the target and returns the executable (for iOS, the .app; for
+    # the web, the page's directory; for Android, the signed .apk).
     def build(release : Bool = false, output : String? = nil) : String
       return build_ios(release, output) if target.ios?
       return build_web(release, output) if target.web?
+      return AndroidBuild.new(self).build(release, output) if target.android?
       output = File.expand_path(output || default_output(release))
       Dir.mkdir_p(File.dirname(output))
       context.build_natives(graph)
@@ -470,7 +476,9 @@ module Garnet::CLI
       app
     end
 
-    private def run!(command : String, arguments : Array(String), environment = {} of String => String, *, transcript : IO? = nil) : Nil
+    # Runs *command* in the project directory, printing to the context
+    # output; raises `Error` when it fails.
+    def run!(command : String, arguments : Array(String), environment = {} of String => String, *, transcript : IO? = nil) : Nil
       sinks = [context.output] of IO
       sinks << transcript if transcript
       @build_log.try { |log| sinks << log }
