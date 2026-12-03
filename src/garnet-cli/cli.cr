@@ -8,7 +8,7 @@ require "./report"
 require "./project_schema"
 
 module Garnet::CLI
-  VERSION = {{ `sed -n 's/^version: //p' #{__DIR__}/../../shard.yml`.chomp.stringify }}
+  VERSION = {{ read_file("#{__DIR__}/../../shard.yml").lines.find(&.starts_with?("version: ")).gsub(/^version: /, "").strip }}
 
   USAGE = <<-TEXT
     Usage: garnet COMMAND [options]
@@ -502,10 +502,10 @@ module Garnet::CLI
       development = DependencyGraph.new(context.workspace, [shard], development: true, fetch: ->(requirement : Requirement) { context.fetch(requirement) })
       development.missing.each { |entry| missing << "#{shard.name}: missing dependency #{entry}" }
       direct = shard.dependencies.map(&.name)
-      sources = Dir.glob(File.join(shard.dir, "src", "**", "*.cr")).sort
+      sources = Host.glob(File.join(shard.dir, "src", "**", "*.cr")).sort
       findings.concat(checker.check(shard.name, shard.name, uses(sources), direct, runtime))
-      extra = %w[spec examples tools samples].flat_map { |sub| Dir.glob(File.join(shard.dir, sub, "**", "*.cr")) }
-      extra.reject! { |file| file.includes?("/lib/") || nested_project?(file, shard.dir) }
+      extra = %w[spec examples tools samples].flat_map { |sub| Host.glob(File.join(shard.dir, sub, "**", "*.cr")) }
+      extra.reject! { |file| Path[file].parts.includes?("lib") || nested_project?(file, shard.dir) }
       # Follow relative requires, so example code a spec loads from a nested project counts too.
       _, extra_uses = Requires.closure(extra.sort)
       findings.concat(checker.check("#{shard.name} (spec/examples)", shard.name, extra_uses, direct + shard.development_dependencies.map(&.name), development))
@@ -522,7 +522,7 @@ module Garnet::CLI
       _, found = Requires.closure(entries)
       findings.concat(checker.check(project.name, root.name, found, root.dependencies.map(&.name) + root.development_dependencies.map(&.name), graph))
     end
-    root = context.workspace.root + "/"
+    root = context.workspace.root + File::SEPARATOR
     report = findings.uniq { |finding| {finding.kind, finding.scope, finding.use.name, finding.provider} }
     errors = report.count { |finding| finding.kind != :indirect || strict } + missing.size
     missing.uniq.each { |line| output.puts "MISSING  #{line}" }
@@ -542,15 +542,15 @@ module Garnet::CLI
 
   # Whether *file* belongs to a project nested in a shard (checked with --project instead).
   private def self.nested_project?(file : String, shard_dir : String) : Bool
-    (dir = Project.find(file)) ? dir.starts_with?(shard_dir + "/") : false
+    (dir = Project.find(file)) ? dir != File.expand_path(shard_dir) && Host.inside?(dir, shard_dir) : false
   end
 
   private def self.spec_files(project : Project, pattern : String) : Array(String)
     path = project.path(pattern)
     if pattern.includes?('*')
-      Dir.glob(path).sort
+      Host.glob(path).sort
     elsif Dir.exists?(path)
-      Dir.glob(File.join(path, "**", "*_spec.cr")).sort
+      Host.glob(File.join(path, "**", "*_spec.cr")).sort
     else
       [path]
     end

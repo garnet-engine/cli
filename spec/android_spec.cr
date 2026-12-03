@@ -67,17 +67,17 @@ describe Garnet::CLI::Android do
   it "configures Boehm and PCRE2 for the NDK" do
     gc = Garnet::CLI::Android.gc_arguments("/src/bdwgc", "/b/gc", "/ndk", 30)
     gc.first(4).should eq ["-S", "/src/bdwgc", "-B", "/b/gc"]
-    gc.should contain "-DCMAKE_TOOLCHAIN_FILE=/ndk/build/cmake/android.toolchain.cmake"
+    gc.should contain "-DCMAKE_TOOLCHAIN_FILE=#{File.join("/ndk", "build", "cmake", "android.toolchain.cmake")}"
     gc.should contain "-DANDROID_ABI=arm64-v8a"
     gc.should contain "-DANDROID_PLATFORM=android-30"
     gc.should contain "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
     pcre2 = Garnet::CLI::Android.pcre2_arguments("/src/pcre2", "/b/pcre2", "/ndk", 30)
     pcre2.should contain "-DPCRE2_SUPPORT_JIT=ON"
     pcre2.should contain "-DANDROID_PLATFORM=android-30"
-    Garnet::CLI::Android.openssl_arguments("/src/openssl", 30).first(3).should eq ["/src/openssl/Configure", "android-arm64", "-D__ANDROID_API__=30"]
+    Garnet::CLI::Android.openssl_arguments("/src/openssl", 30).first(3).should eq [File.join("/src/openssl", "Configure"), "android-arm64", "-D__ANDROID_API__=30"]
     environment = Garnet::CLI::Android.openssl_environment("/ndk", "/usr/bin")
     environment["ANDROID_NDK_ROOT"].should eq "/ndk"
-    environment["PATH"].should eq "#{Garnet::CLI::Android.llvm("/ndk")}/bin:/usr/bin"
+    environment["PATH"].should eq "#{File.join(Garnet::CLI::Android.llvm("/ndk"), "bin")}#{Garnet::CLI::Host::PATH_SEPARATOR}/usr/bin"
   end
 
   it "links libmain.so from the object, host, glue, Boehm and the target's inputs" do
@@ -85,8 +85,8 @@ describe Garnet::CLI::Android do
       "/w/lib/arm64-v8a/libmain.so", target, ["/game/libs/libfoo.a", "-lfoo"])
     arguments.first(2).should eq ["--target=aarch64-linux-android30", "-shared"]
     arguments.should contain "-Wl,-soname,libmain.so"
-    glue = "/ndk/sources/android/native_app_glue"
-    objects = ["/w/Star.o", "/engine/native/android/host.c", "#{glue}/android_native_app_glue.c", "/b/gc/libgc.a",
+    glue = File.join("/ndk", "sources", "android", "native_app_glue")
+    objects = ["/w/Star.o", "/engine/native/android/host.c", File.join(glue, "android_native_app_glue.c"), "/b/gc/libgc.a",
                "/game/libs/libfoo.a", "-lfoo", "-Wl,--gc-sections"]
     start = arguments.index("/w/Star.o").should_not be_nil
     arguments[start, objects.size].should eq objects
@@ -189,7 +189,7 @@ end
 
 describe "Garnet::CLI::Doctor.android_checks" do
   it "passes with a complete SDK and NDK" do
-    clang = Garnet::CLI::Android.clang("ndk").lchop("ndk/")
+    clang = Path[Garnet::CLI::Android.clang("ndk")].relative_to("ndk").to_posix.to_s
     with_tree({"sdk/build-tools/35.0.0/aapt2" => "", "sdk/build-tools/35.0.0/zipalign" => "", "sdk/build-tools/35.0.0/apksigner" => "",
                "sdk/platforms/android-35/android.jar" => "", "ndk/#{clang}" => "", "ndk/source.properties" => "Pkg.Revision = 27.2.12479018\n"}) do |root|
       checks = Garnet::CLI::Doctor.android_checks({"ANDROID_HOME" => File.join(root, "sdk"), "ANDROID_NDK_HOME" => File.join(root, "ndk")})

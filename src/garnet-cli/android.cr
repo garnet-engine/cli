@@ -135,7 +135,7 @@ module Garnet::CLI
     # its clang first on `PATH`.
     def self.openssl_environment(ndk : String, path : String? = ENV["PATH"]?) : Hash(String, String)
       bin = File.join(llvm(ndk), "bin")
-      {"ANDROID_NDK_ROOT" => ndk, "PATH" => path ? "#{bin}:#{path}" : bin}
+      {"ANDROID_NDK_ROOT" => ndk, "PATH" => path ? "#{bin}#{Host::PATH_SEPARATOR}#{path}" : bin}
     end
 
     # clang arguments that link `libmain.so`: the Crystal object, the

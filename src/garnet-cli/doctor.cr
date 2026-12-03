@@ -1,4 +1,5 @@
 require "./android"
+require "./host"
 
 module Garnet::CLI
   # Checks the toolchain Garnet builds need and explains how to fix gaps.
@@ -27,11 +28,22 @@ module Garnet::CLI
         "Install Crystal #{MINIMUM_CRYSTAL} or later: https://crystal-lang.org/install/")
       results << tool("shards", ["--version"], true, "Installed with Crystal")
       results << tool("git", ["--version"], true, "Needed to fetch remote shard dependencies")
-      results << tool("make", ["--version"], true, "Builds clipper, Yoga, Spine and stb_image natives")
-      results << tool("cmake", ["--version"], true, "Builds audio, physics and Effekseer natives (brew install cmake)")
+      {% if flag?(:win32) %}
+        # MSVC builds the natives Garnet needs on Windows; make-based
+        # postinstalls need MSYS2 or Git for Windows' make.
+        results << tool("make", ["--version"], false, "Builds clipper, Spine and stb_image natives (MSYS2: pacman -S make)")
+        results << tool("cmake", ["--version"], false, "Builds audio, physics and Effekseer natives (part of the Visual Studio C++ tools)")
+      {% else %}
+        results << tool("make", ["--version"], true, "Builds clipper, Yoga, Spine and stb_image natives")
+        results << tool("cmake", ["--version"], true, "Builds audio, physics and Effekseer natives (brew install cmake)")
+      {% end %}
       results << tool("cargo", ["--version"], false, "Builds the physics3d native library (https://rustup.rs)")
-      desktop_checks(results) if desktop?
-      if wants?("vulkan")
+      {% if flag?(:win32) %}
+        results.concat(Doctor.windows_checks(ENV, msvc_installation, library_dirs, vulkan: wants?("vulkan"))) if desktop?
+      {% else %}
+        desktop_checks(results) if desktop?
+      {% end %}
+      if wants?("vulkan") && {{ !flag?(:win32) }}
         sdk = ENV["VULKAN_SDK"]?
         loader = sdk || {"/usr/local/lib/libvulkan.dylib", "/opt/homebrew/lib/libvulkan.dylib", "/usr/lib/x86_64-linux-gnu/libvulkan.so.1", "/usr/lib/libvulkan.so.1"}.find { |path| File.exists?(path) }
         results << Check.new("Vulkan SDK / loader", !loader.nil?, loader || "not found", false,
@@ -97,6 +109,85 @@ module Garnet::CLI
       properties = File.join(ndk, "source.properties")
       revision = File.file?(properties) ? File.read(properties).lines.find(&.starts_with?("Pkg.Revision")) : nil
       revision ? "#{revision.partition('=').last.strip} at #{ndk}" : ndk
+    end
+
+    # The Windows desktop toolchain, found from *env*, the Visual Studio
+    # installation *msvc* (from vswhere) and the library directories
+    # *libraries* (`CRYSTAL_LIBRARY_PATH`, then `PATH`): MSVC's `cl` and
+    # `link`, the Windows SDK, GLFW, and optionally SDL3 and the Vulkan SDK.
+    def self.windows_checks(env, msvc : String?, libraries : Array(String), vulkan : Bool = true) : Array(Check)
+      results = [] of Check
+      cl, link = msvc ? msvc_tools(msvc) : {nil, nil}
+      results << Check.new("MSVC (vswhere)", !msvc.nil?, msvc || "not found", true,
+        "Install Visual Studio 2022 Build Tools with \"Desktop development with C++\" (MSVC x64 tools and a Windows SDK)")
+      results << Check.new("cl.exe", !cl.nil?, cl || "not found", true, "Add the \"MSVC x64/x86 build tools\" component")
+      results << Check.new("link.exe", !link.nil?, link || "not found", true, "Add the \"MSVC x64/x86 build tools\" component")
+      sdk = windows_sdk(env)
+      results << Check.new("Windows SDK", !sdk.nil?, sdk || "not found", true, "Add a Windows 10 or 11 SDK component in the Visual Studio Installer")
+      glfw = find_file({"glfw3dll.lib", "glfw3.lib"}, libraries)
+      results << Check.new("GLFW (glfw3dll.lib)", !glfw.nil?, glfw || "not in CRYSTAL_LIBRARY_PATH", true,
+        "Download glfw-3.4.bin.WIN64.zip from https://github.com/glfw/glfw/releases and add its lib-vc2022 folder to CRYSTAL_LIBRARY_PATH")
+      dll = find_file({"glfw3.dll"}, libraries)
+      results << Check.new("glfw3.dll", !dll.nil? || glfw.try(&.ends_with?("glfw3.lib")) == true, dll || "not in CRYSTAL_LIBRARY_PATH or PATH", true,
+        "Keep glfw3.dll beside glfw3dll.lib (lib-vc2022), so builds copy it beside the .exe")
+      sdl = find_file({"SDL3.lib"}, libraries)
+      results << Check.new("SDL3 (SDL3.lib)", !sdl.nil?, sdl || "not in CRYSTAL_LIBRARY_PATH", false,
+        "For garnet-platform-glfw/sdl_gamepads: add SDL3-devel-<version>-VC.zip's lib\\x64 folder to CRYSTAL_LIBRARY_PATH")
+      if vulkan
+        vulkan_sdk = env["VULKAN_SDK"]?
+        loader = vulkan_sdk.try { |dir| File.join(dir, "Lib", "vulkan-1.lib") }
+        results << Check.new("Vulkan SDK", !loader.nil? && File.file?(loader), loader || "VULKAN_SDK unset", false,
+          "Install the LunarG Vulkan SDK (it sets VULKAN_SDK), for Vulkan targets")
+        validator = vulkan_sdk.try { |dir| File.join(dir, "Bin", "glslangValidator.exe") }
+        results << Check.new("glslangValidator", !validator.nil? && File.file?(validator), validator || "VULKAN_SDK unset", false,
+          "Compiles renderer-vulkan shaders; part of the Vulkan SDK")
+      end
+      results
+    end
+
+    # `cl.exe` and `link.exe` of the default x64 toolset in the Visual Studio
+    # installation *install*, each `nil` when missing.
+    def self.msvc_tools(install : String) : {String?, String?}
+      tools = File.join(install, "VC", "Tools", "MSVC")
+      version_file = File.join(install, "VC", "Auxiliary", "Build", "Microsoft.VCToolsVersion.default.txt")
+      version = File.file?(version_file) ? File.read(version_file).strip : Android.newest(tools).try { |dir| File.basename(dir) }
+      return {nil, nil} unless version
+      bin = File.join(tools, version, "bin", "Hostx64", "x64")
+      {File.join(bin, "cl.exe"), File.join(bin, "link.exe")}.map { |path| File.file?(path) ? path : nil }
+    end
+
+    # The newest Windows 10/11 SDK with x64 libraries, as `<version> at <dir>`:
+    # under `WindowsSdkDir`, else `%ProgramFiles(x86)%\Windows Kits\10`.
+    def self.windows_sdk(env) : String?
+      root = env["WindowsSdkDir"]? || File.join(env["ProgramFiles(x86)"]? || "C:\\Program Files (x86)", "Windows Kits", "10")
+      libs = File.join(root, "Lib")
+      return unless Dir.exists?(libs)
+      versions = Dir.children(libs).select { |name| File.file?(File.join(libs, name, "um", "x64", "kernel32.lib")) }
+      versions.max_by? { |name| name.split('.').map { |part| part.to_i? || 0 } }.try { |name| "#{name} at #{root}" }
+    end
+
+    # The first of *names* in the first of *dirs* that holds one.
+    def self.find_file(names : Enumerable(String), dirs : Array(String)) : String?
+      dirs.each do |dir|
+        names.each do |name|
+          path = File.join(dir, name)
+          return path if File.file?(path)
+        end
+      end
+      nil
+    end
+
+    # The Visual Studio installation with the x64 C++ tools, from vswhere.
+    private def msvc_installation : String?
+      installer = File.join(ENV["ProgramFiles(x86)"]? || "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe")
+      output = version(installer, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                                   "-property", "installationPath"])
+      output.try(&.strip).presence
+    end
+
+    # `CRYSTAL_LIBRARY_PATH` (as the compiler sees it), then `PATH`.
+    private def library_dirs : Array(String)
+      Host.split_path(version("crystal", ["env", "CRYSTAL_LIBRARY_PATH"]).try(&.strip) || "") + Host.split_path(ENV["PATH"]? || "")
     end
 
     # The system libraries desktop builds link.

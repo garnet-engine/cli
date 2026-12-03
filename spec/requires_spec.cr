@@ -34,7 +34,7 @@ describe Garnet::CLI::Requires do
   it "follows relative and glob requires from entry files" do
     with_tree(tree) do |root|
       files, uses = Garnet::CLI::Requires.closure([File.join(root, "game/main.cr")])
-      files.map { |file| file.lchop(root + "/") }.should eq ["game/main.cr", "game/parts/a.cr", "game/shared.cr"]
+      files.map { |file| Path[file].relative_to(root).to_posix.to_s }.should eq ["game/main.cr", "game/parts/a.cr", "game/shared.cr"]
       uses.map(&.name).should eq ["json", "garnet-ui/ios", "mystery", "garnet-ui"]
     end
   end

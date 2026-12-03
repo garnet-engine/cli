@@ -1,4 +1,5 @@
 require "./graph"
+require "./host"
 
 module Garnet::CLI
   # Finds `require` statements and the shards that satisfy them, to check
@@ -70,9 +71,9 @@ module Garnet::CLI
     # The files `require "name"` loads, relative to *dir*.
     def self.expand(dir : String, name : String) : Array(String)
       if name.ends_with?("/**")
-        Dir.glob(File.join(File.expand_path(name.rchop("/**"), dir), "**", "*.cr")).sort
+        Host.glob(File.join(File.expand_path(name.rchop("/**"), dir), "**", "*.cr")).sort
       elsif name.ends_with?("/*")
-        Dir.glob(File.join(File.expand_path(name.rchop("/*"), dir), "*.cr")).sort
+        Host.glob(File.join(File.expand_path(name.rchop("/*"), dir), "*.cr")).sort
       else
         path = File.expand_path(name.rchop(".cr"), dir)
         [path + ".cr", File.join(path, "#{File.basename(path)}.cr")].select { |candidate| File.file?(candidate) }.first(1)

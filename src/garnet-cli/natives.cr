@@ -1,6 +1,7 @@
 require "digest/sha256"
 require "file_utils"
 require "./manifest"
+require "./host"
 
 module Garnet::CLI
   # One shard's native build: its shard.yml `scripts.postinstall`, run in
@@ -105,8 +106,7 @@ module Garnet::CLI
         @output.puts "garnet: building native library for #{step.shard}: #{step.command}"
         environment = {} of String => String
         environment["MAKEFLAGS"] = "-j#{::System.cpu_count}" unless ENV.has_key?("MAKEFLAGS")
-        status = Process.run("/bin/sh", ["-c", step.command], chdir: step.dir, env: environment,
-          output: @output, error: @output)
+        status = Host.shell(step.command, chdir: step.dir, env: environment, output: @output, error: @output)
         raise Error.new("Native build for #{step.shard} failed: #{step.command} (in #{step.dir})") unless status.success?
         FileUtils.mkdir_p(@stamps)
         File.write(stamp_path(step), signature(step))

@@ -22,7 +22,7 @@ module Garnet::CLI
       graph = @context.graph([shard], development: false, strict: true)
       @context.build_natives(graph)
       dir = File.join(@context.state_dir, "tools", shard_name)
-      output = File.join(dir, target)
+      output = Host.executable(File.join(dir, target))
       stamp = "#{output}.stamp"
       signature = ToolBuilder.signature(graph.shards)
       return output if File::Info.executable?(output) && File.file?(stamp) && File.read(stamp) == signature

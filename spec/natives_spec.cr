@@ -3,12 +3,13 @@ require "./spec_helper"
 describe Garnet::CLI::NativeBuilder do
   it "finds the input directory of common postinstall commands" do
     input = ->(command : String) { Garnet::CLI::NativeBuilder.input_dir(command, "/s") }
-    input.call("make -C native").should eq "/s/native"
-    input.call("cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/build").should eq "/s/native"
-    input.call("cd src/lib_stb_image/ext && make").should eq "/s/src/lib_stb_image/ext"
-    input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq "/s/native"
-    input.call("cargo build --manifest-path=rust/Cargo.toml").should eq "/s/rust"
-    input.call("./configure && make").should eq "/s"
+    expected = ->(relative : String) { File.expand_path(relative, "/s") }
+    input.call("make -C native").should eq expected.call("native")
+    input.call("cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/build").should eq expected.call("native")
+    input.call("cd src/lib_stb_image/ext && make").should eq expected.call("src/lib_stb_image/ext")
+    input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq expected.call("native")
+    input.call("cargo build --manifest-path=rust/Cargo.toml").should eq expected.call("rust")
+    input.call("./configure && make").should eq expected.call(".")
   end
 
   it "plans a step for each shard with a postinstall, in graph order" do
@@ -22,7 +23,7 @@ describe Garnet::CLI::NativeBuilder do
       graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["c"]])
       steps = Garnet::CLI::NativeBuilder.plan(graph.shards)
       steps.map(&.shard).should eq ["a", "c"]
-      steps.map(&.input).should eq [File.join(root, "a/native"), File.join(root, "c/shaders")]
+      steps.map(&.input).should eq [File.join(root, "a", "native"), File.join(root, "c", "shaders")]
     end
   end
 
