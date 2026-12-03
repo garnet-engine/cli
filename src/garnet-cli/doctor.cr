@@ -182,14 +182,14 @@ module Garnet::CLI
       dll = find_file({"glfw3.dll"}, libraries)
       results << Check.new("glfw3.dll", !dll.nil? || glfw.try(&.ends_with?("glfw3.lib")) == true, dll || "not in CRYSTAL_LIBRARY_PATH or PATH", true,
         "Keep glfw3.dll beside glfw3dll.lib (lib-vc2022), so builds copy it beside the .exe")
-      VCPKG_LIBRARIES.each do |label, import_library, dll|
+      VCPKG_LIBRARIES.each do |label, import_library, dll_name|
         found = find_file({import_library}, libraries)
         detail = found || "not in CRYSTAL_LIBRARY_PATH"
         ok = !found.nil?
-        if found && dll
-          shared = find_matching(/\A#{Regex.escape(dll)}(-\d+)?\.dll\z/i, libraries)
+        if found && dll_name
+          shared = find_matching(/\A#{Regex.escape(dll_name)}(-\d+)?\.dll\z/i, libraries)
           ok = !shared.nil?
-          detail = shared ? "#{found} (#{File.basename(shared)})" : "#{found}, but no #{dll}.dll on PATH"
+          detail = shared ? "#{found} (#{File.basename(shared)})" : "#{found}, but no #{dll_name}.dll on PATH"
         end
         results << Check.new("#{label} (#{import_library})", ok, detail, false,
           "Text, UI and the editor need it: #{VCPKG_INSTALL}, then add <vcpkg>\\installed\\x64-windows\\lib to CRYSTAL_LIBRARY_PATH " \

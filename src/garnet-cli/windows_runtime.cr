@@ -91,7 +91,7 @@ module Garnet::CLI
         versions = Host.glob(File.join(install, "VC", "Redist", "MSVC", "*")).select { |dir| Dir.exists?(File.join(dir, "x64")) }
         versions.max_by? { |dir| version_key(File.basename(dir)) }.try { |dir| roots << dir }
       end
-      roots.flat_map { |root| Host.glob(File.join(root, "x64", "Microsoft.VC*.CRT")).sort.reverse }.uniq
+      roots.flat_map { |root| Host.glob(File.join(root, "x64", "Microsoft.VC*.CRT")).sort!.reverse! }.uniq!
     end
 
     private def self.version_key(name : String) : Array(Int32)
