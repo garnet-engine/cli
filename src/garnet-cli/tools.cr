@@ -28,15 +28,40 @@ module Garnet::CLI
       return output if File::Info.executable?(output) && File.file?(stamp) && File.read(stamp) == signature
       Dir.mkdir_p(dir)
       @context.output.puts "garnet: building #{target} from #{shard_name}"
-      arguments = ["build", File.join(shard.dir, main), "-o", output]
+      arguments = ["build", Path[shard.dir, main].normalize.to_s, "-o", output]
       Builder.host_link_flags.each { |flag| arguments << "--link-flags=#{flag}" }
       environment = @context.environment(graph, File.join(@context.state_dir, "crystal-cache", "tools", shard_name))
-      status = Process.run("crystal", arguments, env: environment, output: @context.output, error: @context.output)
+      status = run_crystal_build(arguments, environment, dir, shard.dir)
       raise Error.new("Building #{target} failed (exit #{status.exit_code? || "signal"})") unless status.success?
       File.write(stamp, signature)
       output
     rescue error : File::NotFoundError
       raise Error.new("Cannot run crystal: #{error.message}")
+    end
+
+    # Redirects to a file rather than anonymous pipes when capturing into a
+    # non-FD IO (such as `IO::Memory`), avoiding Windows handle-inheritance
+    # hangs from background MSVC helpers (`mspdbsrv.exe`, `vctip.exe`).
+    private def run_crystal_build(arguments : Array(String), environment : Hash(String, String),
+                                  dir : String, chdir : String) : Process::Status
+      if @context.output.is_a?(IO::FileDescriptor)
+        return Process.run("crystal", arguments, env: environment, chdir: chdir,
+          output: @context.output, error: @context.output)
+      end
+      log_path = File.join(dir, ".build-#{Process.pid}-#{Random::Secure.hex(4)}.log")
+      begin
+        status = File.open(log_path, "w") do |file|
+          Process.run("crystal", arguments, env: environment, chdir: chdir, output: file, error: file)
+        end
+        @context.output << File.read(log_path) if File.file?(log_path)
+        status
+      ensure
+        begin
+          File.delete?(log_path)
+        rescue IO::Error
+          # Ignore Windows sharing violation if a background MSVC helper holds the handle.
+        end
+      end
     end
 
     # Runs *target* of *shard_name* with *arguments*, sharing this process's

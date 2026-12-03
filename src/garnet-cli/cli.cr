@@ -6,6 +6,7 @@ require "./scaffold"
 require "./tools"
 require "./report"
 require "./project_schema"
+require "./l10n"
 
 module Garnet::CLI
   VERSION = {{ read_file("#{__DIR__}/../../shard.yml").lines.find(&.starts_with?("version: ")).gsub(/^version: /, "").strip }}
@@ -38,6 +39,8 @@ module Garnet::CLI
 
     Assets:
       shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
+      l10n extract [--project DIR] [--format json|po] [-o FILE]
+                                            Extract localization keys from scenes and .ui.json files
 
     Toolchain and workspace:
       doctor [vulkan|ios|web|android|all]   Check installed tools
@@ -113,6 +116,7 @@ module Garnet::CLI
     when "natives"  then natives(arguments, output)
     when "deps"     then deps(arguments, output)
     when "shaders"  then shaders(arguments)
+    when "l10n"     then l10n(arguments, output)
     when "schema"   then schema(arguments, output)
     else
       errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
@@ -541,6 +545,37 @@ module Garnet::CLI
     end
     output.puts "#{shards.size} shards and #{projects.size} projects checked: #{errors} problems"
     errors == 0 ? 0 : 1
+  end
+
+  private def self.l10n(arguments : Array(String), output : IO) : Int32
+    sub = arguments.shift?
+    unless sub == "extract"
+      raise Error.new("Usage: garnet l10n extract [--project DIR] [--format json|po] [-o FILE]")
+    end
+    project_dir = nil.as(String?)
+    format = "json"
+    out_path = nil.as(String?)
+    locale = "en"
+    parse(arguments, "Usage: garnet l10n extract [--project DIR] [--format json|po] [--locale TAG] [-o FILE]") do |options|
+      options.on("--project DIR", "Project directory") { |dir| project_dir = dir }
+      options.on("--format FMT", "Output format: json or po") { |fmt| format = fmt }
+      options.on("--locale TAG", "Locale header for .po output") { |tag| locale = tag }
+      options.on("-o FILE", "--output FILE", "Write output to FILE instead of stdout") { |file| out_path = file }
+    end
+    project = load_project(project_dir)
+    entries = L10nExtractor.extract(project)
+    rendered = case format
+               when "json" then L10nExtractor.format_json(entries)
+               when "po"   then L10nExtractor.format_po(entries, locale)
+               else             raise Error.new("Unsupported l10n format #{format.inspect} (expected json or po)")
+               end
+    if path = out_path
+      FileUtils.mkdir_p(File.dirname(path))
+      File.write(path, rendered)
+    else
+      output.puts rendered
+    end
+    0
   end
 
   private def self.uses(files : Array(String)) : Array(Requires::Use)

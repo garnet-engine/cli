@@ -28,7 +28,7 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -39,11 +39,13 @@ jobs:
         with:
           crystal: 1.19.1
 
+      - uses: ilammy/msvc-dev-cmd@v1
+
       - name: Install shards
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal spec
+        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal spec -v
 
       - name: Build the CLI and run doctor
         run: |
