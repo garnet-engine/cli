@@ -235,4 +235,11 @@ The variable names and the exit code are constants in
 `src/garnet-cli/editor_profile.cr`. `garnet-cli/project` requires that file,
 so the editor can use the constants.
 
+## Headless Lightmap & Probe Baking
+
+`garnet bake lightmap INPUT.json [-o FILE] [--probes FILE] [--width N] [--height N] [--samples N] [--bounces N] [--json]`
+runs a deterministic CPU ray-traced direct + multi-bounce diffuse lightmap bake
+(`garnet-lightmap-v1`) and optional L2 Spherical Harmonics probe volume bake
+(`garnet-probe-volume-v1`, loadable by `Garnet::Graphics::ProbeVolume3D.from_json`).
+
 `crystal spec` in this directory runs the specs. They need no other shards.

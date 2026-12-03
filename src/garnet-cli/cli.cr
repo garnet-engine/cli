@@ -7,6 +7,7 @@ require "./tools"
 require "./report"
 require "./project_schema"
 require "./l10n"
+require "./bake"
 
 module Garnet::CLI
   VERSION = {{ read_file("#{__DIR__}/../../shard.yml").lines.find(&.starts_with?("version: ")).gsub(/^version: /, "").strip }}
@@ -41,6 +42,8 @@ module Garnet::CLI
       shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
       l10n extract [--project DIR] [--format json|po] [-o FILE]
                                             Extract localization keys from scenes and .ui.json files
+      bake lightmap INPUT.json [-o FILE] [--probes FILE] [--width N] [--height N] [--samples N] [--bounces N] [--json]
+                                            Headlessly bake a lightmap and optional SH9 probe volume
 
     Toolchain and workspace:
       doctor [vulkan|ios|web|android|all]   Check installed tools
@@ -117,6 +120,7 @@ module Garnet::CLI
     when "deps"     then deps(arguments, output)
     when "shaders"  then shaders(arguments)
     when "l10n"     then l10n(arguments, output)
+    when "bake"     then bake(arguments, output)
     when "schema"   then schema(arguments, output)
     else
       errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
@@ -574,6 +578,56 @@ module Garnet::CLI
       File.write(path, rendered)
     else
       output.puts rendered
+    end
+    0
+  end
+
+  private def self.bake(arguments : Array(String), output : IO) : Int32
+    sub = arguments.shift?
+    unless sub == "lightmap"
+      raise Error.new("Usage: garnet bake lightmap INPUT.json [-o FILE] [--probes FILE] [--width N] [--height N] [--samples N] [--bounces N] [--json]")
+    end
+    out_path = nil.as(String?)
+    probes_path = nil.as(String?)
+    width = 32
+    height = 32
+    samples = 16
+    bounces = 1
+    dilation = 2
+    json_out = false
+    rest = parse(arguments, "Usage: garnet bake lightmap INPUT.json [options]") do |options|
+      options.on("-o FILE", "--output FILE", "Output lightmap JSON file") { |file| out_path = file }
+      options.on("--probes FILE", "Also bake and write a garnet-probe-volume-v1 JSON file") { |file| probes_path = file }
+      options.on("--width N", "Lightmap width in texels (default 32)") { |val| width = val.to_i }
+      options.on("--height N", "Lightmap height in texels (default 32)") { |val| height = val.to_i }
+      options.on("--samples N", "Indirect hemisphere samples per texel (default 16)") { |val| samples = val.to_i }
+      options.on("--bounces N", "Indirect diffuse bounce count (default 1)") { |val| bounces = val.to_i }
+      options.on("--dilation N", "Gutter dilation passes (default 2)") { |val| dilation = val.to_i }
+      options.on("--json", "Print structured JSON summary") { json_out = true }
+    end
+    input_path = rest.shift? || raise Error.new("garnet bake lightmap requires an INPUT.json file")
+    selected_out = out_path
+    target_path = selected_out || "#{input_path.sub(/\.json\z/, "")}.lightmap.json"
+    scene = LightmapBakerCLI.load_scene(input_path)
+    opts = LightmapBakerCLI::BakeOptions.new(width: width, height: height, samples: samples,
+      bounces: bounces, dilation: dilation)
+    summary = LightmapBakerCLI.bake(scene, opts, target_path, probes_path)
+    if json_out
+      output.puts(JSON.build do |json|
+        json.object do
+          json.field "schema", LightmapBakerCLI::LIGHTMAP_SCHEMA
+          json.field "output", summary.output_path
+          json.field "probes", summary.probes_path
+          json.field "width", summary.width
+          json.field "height", summary.height
+          json.field "lit_texels", summary.lit_texels
+          json.field "probe_count", summary.probe_count
+          json.field "mean_luminance", summary.mean_luminance
+        end
+      end)
+    else
+      output.puts "Baked #{summary.width}x#{summary.height} lightmap (#{summary.lit_texels} lit texels) -> #{summary.output_path}"
+      output.puts "Baked #{summary.probe_count} SH9 probes -> #{summary.probes_path}" if summary.probes_path
     end
     0
   end
