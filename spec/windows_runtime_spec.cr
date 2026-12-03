@@ -121,6 +121,49 @@ describe Garnet::CLI::WindowsRuntime do
     end
   end
 
+  it "copies the Visual C++ runtime beside the executable from the redistributable folder, even when System32 has it" do
+    with_tree({"System32/KERNEL32.dll" => "", "System32/vcruntime140.dll" => "", "System32/msvcp140.dll" => ""}) do |root|
+      build = File.join(root, "build")
+      redist = File.join(root, "redist")
+      deps = File.join(root, "deps")
+      {build, redist, deps}.each { |dir| Dir.mkdir_p(dir) }
+      File.write(File.join(build, "Hello.exe"), pe_image(["KERNEL32.dll", "VCRUNTIME140.dll", "garnet-spine.dll"]))
+      File.write(File.join(deps, "garnet-spine.dll"), pe_image(["MSVCP140.dll", "vcruntime140_1.dll", "api-ms-win-crt-heap-l1-1-0.dll"]))
+      File.write(File.join(redist, "VCRUNTIME140.dll"), pe_image(["KERNEL32.dll"]))
+      File.write(File.join(redist, "MSVCP140.dll"), pe_image(["KERNEL32.dll", "VCRUNTIME140.dll"]))
+      File.write(File.join(redist, "vcruntime140_1.dll"), pe_image(["KERNEL32.dll"]))
+      File.write(File.join(deps, "VCRUNTIME140.dll"), "a copy that must not win over the redistributable")
+
+      deployment = Garnet::CLI::WindowsRuntime.deploy(File.join(build, "Hello.exe"), [deps], [File.join(root, "System32")], [redist])
+
+      deployment.copied.map { |path| File.basename(path) }.should eq(["VCRUNTIME140.dll", "garnet-spine.dll", "MSVCP140.dll", "vcruntime140_1.dll"])
+      deployment.missing.should be_empty
+      File.read(File.join(build, "VCRUNTIME140.dll")).should eq(File.read(File.join(redist, "VCRUNTIME140.dll")))
+    end
+  end
+
+  it "recognises the Visual C++ runtime DLLs but not the Universal CRT" do
+    {"vcruntime140.dll", "VCRUNTIME140_1.dll", "msvcp140.dll", "msvcp140_atomic_wait.dll", "concrt140.dll"}.each do |name|
+      Garnet::CLI::WindowsRuntime.vc_runtime?(name).should be_true
+    end
+    {"ucrtbase.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "msvcrt.dll", "vcruntime140.dll.bak"}.each do |name|
+      Garnet::CLI::WindowsRuntime.vc_runtime?(name).should be_false
+    end
+  end
+
+  it "finds the redistributable runtime from VCToolsRedistDir, then the newest Visual Studio redist" do
+    with_tree({"VS/VC/Redist/MSVC/14.29.30133/x64/Microsoft.VC142.CRT/vcruntime140.dll" => "",
+               "VS/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT/vcruntime140.dll" => "",
+               "VS/VC/Redist/MSVC/v143/MergeModules/x.msm"                              => "",
+               "Dev/x64/Microsoft.VC143.CRT/vcruntime140.dll"                           => ""}) do |root|
+      Garnet::CLI::WindowsRuntime.redist_dirs(File.join(root, "Dev"), File.join(root, "VS")).should eq([
+        File.join(root, "Dev", "x64", "Microsoft.VC143.CRT"),
+        File.join(root, "VS", "VC", "Redist", "MSVC", "14.44.35112", "x64", "Microsoft.VC143.CRT"),
+      ])
+      Garnet::CLI::WindowsRuntime.redist_dirs(nil, nil).should be_empty
+    end
+  end
+
   it "searches CRYSTAL_LIBRARY_PATH, then the compiler's directory, then PATH" do
     Garnet::CLI::WindowsRuntime.search_dirs("C:\\crystal\\lib;C:\\glfw\\lib-vc2022;", "C:\\crystal", "C:\\Windows;C:\\crystal\\lib")
       .should eq(["C:\\crystal\\lib", "C:\\glfw\\lib-vc2022", "C:\\crystal", "C:\\Windows"])

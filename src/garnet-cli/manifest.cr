@@ -26,12 +26,57 @@ module Garnet::CLI
     tag : String? = nil,
     branch : String? = nil,
     version : String? = nil do
+    # Garnet's shards whose repository is not named after the shard. Every
+    # other `garnet-<name>` shard lives in `garnet-engine/<name>`.
+    ENGINE_REPOSITORIES = {
+      "lib_stb_image" => "LibSTBImage",
+      "appkit"        => "appkit.cr",
+      "clipper"       => "clipper.cr",
+      "egl"           => "egl.cr",
+      "fribidi"       => "fribidi.cr",
+      "gl"            => "gl.cr",
+      "glfw"          => "glfw.cr",
+      "harfbuzz"      => "harfbuzz.cr",
+      "kino"          => "kino",
+      "kino-aac"      => "kino-aac",
+      "kino-h264"     => "kino-h264",
+      "kino-mp4"      => "kino-mp4",
+      "metal"         => "metal.cr",
+      "slang"         => "slang.cr",
+      "spirv"         => "spirv.cr",
+      "spirv_cross"   => "spirv-cross.cr",
+      "tree-sitter"   => "tree-sitter.cr",
+      "unibreak"      => "unibreak.cr",
+      "vulkan"        => "vulkan.cr",
+    }
+
+    # The `garnet-engine` GitHub repository of the Garnet shard *name*
+    # (`garnet-ui` is `garnet-engine/ui`), or nil for other shards.
+    def self.engine_repository(name : String) : String?
+      if repository = ENGINE_REPOSITORIES[name]?
+        "garnet-engine/#{repository}"
+      elsif name.starts_with?("garnet-") && name.size > 7
+        "garnet-engine/#{name.lchop("garnet-")}"
+      end
+    end
+
+    # Whether this requirement names only a shard, with no path or source,
+    # as a project's `dependencies` do.
+    def name_only? : Bool
+      path.nil? && github.nil? && git.nil?
+    end
+
     # The git URL to fetch a remote requirement from, or nil for local ones.
+    # A name-only requirement for a Garnet shard fetches from its
+    # `garnet-engine` repository on GitHub, so projects outside a full Garnet
+    # checkout still resolve the engine's shards.
     def remote_url : String?
       if repository = github
         "https://github.com/#{repository}.git"
-      else
-        git
+      elsif url = git
+        url
+      elsif name_only? && (repository = Requirement.engine_repository(name))
+        "https://github.com/#{repository}.git"
       end
     end
 

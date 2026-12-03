@@ -30,6 +30,16 @@ describe Garnet::CLI::ShardManifest do
     manifest.development_dependencies.map(&.name).should eq ["garnet-renderer-gl"]
   end
 
+  it "fetches name-only Garnet shards from their garnet-engine repository" do
+    Garnet::CLI::Requirement.new("garnet-graphics-stb").remote_url.should eq "https://github.com/garnet-engine/graphics-stb.git"
+    Garnet::CLI::Requirement.new("harfbuzz").remote_url.should eq "https://github.com/garnet-engine/harfbuzz.cr.git"
+    Garnet::CLI::Requirement.new("lib_stb_image").remote_url.should eq "https://github.com/garnet-engine/LibSTBImage.git"
+    Garnet::CLI::Requirement.new("kemal").remote_url.should be_nil
+    Garnet::CLI::Requirement.new("garnet-").remote_url.should be_nil
+    Garnet::CLI::Requirement.new("garnet-ui", path: "../ui").remote_url.should be_nil
+    Garnet::CLI::Requirement.new("garnet-ui", git: "https://example.com/ui.git").remote_url.should eq "https://example.com/ui.git"
+  end
+
   it "keeps a numeric crystal version as text" do
     Garnet::CLI::ShardManifest.parse("name: old\ncrystal: 0.30\n", "/x").crystal.should eq "0.3"
   end

@@ -52,6 +52,23 @@ module Garnet::CLI
       {% end %}
     end
 
+    # The installation folder of the newest Visual Studio with the x64 C++
+    # tools, from `vswhere.exe`, or `nil` (always `nil` off Windows).
+    def self.visual_studio : String?
+      {% if flag?(:win32) %}
+        installer = File.join(ENV["ProgramFiles(x86)"]? || "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe")
+        return nil unless File.file?(installer)
+        io = IO::Memory.new
+        status = Process.run(installer, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                                         "-property", "installationPath"], output: io, error: Process::Redirect::Close)
+        status.success? ? io.to_s.strip.presence : nil
+      {% else %}
+        nil
+      {% end %}
+    rescue IO::Error | File::Error
+      nil
+    end
+
     # Runs *command* through the host shell: `cmd.exe` on Windows, `/bin/sh`
     # elsewhere.
     #
