@@ -38,10 +38,10 @@ module Garnet::CLI
       tools = Android.build_tools(sdk) || raise Error.new("No build-tools in #{sdk}; run `sdkmanager \"build-tools;35.0.0\"`")
       jar = Android.platform_jar(sdk, target.target_sdk) ||
             raise Error.new("No platform in #{sdk}; run `sdkmanager \"platforms;android-#{target.target_sdk}\"`")
-      work = File.join(builder.project_state, "build", "#{target.name}-#{release ? "release" : "debug"}")
+      work = File.join(builder.project_state, "build", "#{target.name}-#{builder.variant(release)}")
       Dir.mkdir_p(work)
       apk = File.expand_path(output || File.join(work, "#{project.executable}.apk"))
-      builder.context.output.puts "garnet: building #{project.name} for Android (#{target.name}, #{release ? "release" : "debug"})"
+      builder.context.output.puts "garnet: building #{project.name} for Android (#{target.name}, #{builder.variant(release)})"
       object = compile(work, release)
       generator = Android.cmake_generator(Host::WINDOWS ? Android.ninja(sdk) : nil)
       library = link(work, ndk, gc(ndk, generator), object, libraries(ndk, object, generator))
@@ -143,7 +143,7 @@ module Garnet::CLI
     private def compile(work : String, release : Bool) : String
       environment = builder.context.environment(builder.graph, File.join(builder.project_state, "cache", target.name))
       object = File.join(work, project.executable)
-      arguments = Android.crystal_arguments(builder.entry, object, target, release)
+      arguments = Android.crystal_arguments(builder.entry, object, target, release, builder.build_flags)
       if Host::WINDOWS
         environment["PATH"] = Android.compile_path(pkg_config_shim, Android.msys2, ENV["PATH"]?)
         arguments.concat(Android::WINDOWS_COMPILE_FLAGS)

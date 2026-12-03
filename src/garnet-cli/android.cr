@@ -183,10 +183,11 @@ module Garnet::CLI
     end
 
     # `crystal build` arguments that cross-compile *entry* to `<object>.o`.
-    def self.crystal_arguments(entry : String, object : String, target : ProjectTarget, release : Bool) : Array(String)
+    def self.crystal_arguments(entry : String, object : String, target : ProjectTarget, release : Bool,
+                               flags : Array(String) = target.flags) : Array(String)
       arguments = ["build", entry, "--cross-compile", "--target", triple(target.min_sdk), target.backend_flag, "-o", object]
       arguments << "--release" if release
-      arguments.concat(target.flags)
+      arguments.concat(flags)
     end
 
     # CMake arguments that configure Boehm GC from *source* into *build* as a

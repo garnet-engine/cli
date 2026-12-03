@@ -24,10 +24,34 @@ module Garnet::CLI
       @graph ||= context.graph([project.root(target)])
     end
 
-    # Default executable location: `.garnet/build/<target>-<profile>/<executable>`
-    # (`<executable>.exe` on Windows).
+    # Default executable location: `.garnet/build/<target>-<variant>/<executable>`
+    # (`<executable>.exe` on Windows), where the variant is `debug`,
+    # `release` or `profile` (see `#variant`).
     def default_output(release : Bool) : String
-      Host.executable(File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}", project.executable))
+      Host.executable(File.join(project_state, "build", "#{target.name}-#{variant(release)}", project.executable))
+    end
+
+    # Whether builds include the profiling session recorder
+    # (`-Dgarnet_profile`), for `garnet build --profiling`. Profiling builds
+    # are optimised like release builds, so pass `release: true` with it.
+    property? profiling = false
+
+    # `profile` for profiling builds, else `release` or `debug`.
+    def variant(release : Bool) : String
+      profiling? ? "profile" : (release ? "release" : "debug")
+    end
+
+    # The target's Crystal flags, plus `-Dgarnet_profile` for profiling builds.
+    def build_flags : Array(String)
+      profiling? ? target.flags + [PROFILE_FLAG] : target.flags
+    end
+
+    # The flag that compiles in the profiling session recorder.
+    PROFILE_FLAG = "-Dgarnet_profile"
+
+    # Where `garnet run --profiling` records sessions by default.
+    def profile_session_path(time : Time = Time.local) : String
+      File.join(project_state, "profiles", "#{target.name}-#{time.to_s("%Y%m%d-%H%M%S")}.gprof")
     end
 
     # The project's ignored state directory.
@@ -72,7 +96,7 @@ module Garnet::CLI
       arguments << "--stats" if timings?
       arguments << "--release" if release
       arguments << target.backend_flag
-      arguments.concat(target.flags)
+      arguments.concat(build_flags)
       (Builder.host_link_flags + target.link_flags).each { |flag| arguments << "--link-flags=#{flag}" }
       arguments
     end
@@ -292,7 +316,7 @@ module Garnet::CLI
       Dir.mkdir_p(File.dirname(output))
       context.build_natives(graph, required: Requires.reachable_shards([entry], graph.shards))
       environment = context.environment(graph, File.join(project_state, "cache", target.name))
-      context.output.puts "garnet: building #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
+      context.output.puts "garnet: building #{project.name} (#{target.name}, #{variant(release)})"
       started = Time.instant
       transcript = IO::Memory.new
       if dwarf_unwind?
@@ -327,7 +351,7 @@ module Garnet::CLI
 
     # Where `#build` writes compile timings for *release* builds of this target.
     def timings_path(release : Bool) : String
-      File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}", "timings.json")
+      File.join(project_state, "build", "#{target.name}-#{variant(release)}", "timings.json")
     end
 
     private def write_timings(transcript : String, release : Bool, seconds : Float64) : Nil
@@ -369,10 +393,10 @@ module Garnet::CLI
                                *, extra_flags : Array(String) = [] of String, transcript : IO? = nil) : Nil
       major, host = Unwind.crystal_toolchain(capture("crystal", ["--version"]))
       llc = Unwind.find_llc(major)
-      work = File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}-dwarf-unwind")
+      work = File.join(project_state, "build", "#{target.name}-#{variant(release)}-dwarf-unwind")
       Dir.mkdir_p(work)
       base = File.join(work, File.basename(output))
-      flags = [target.backend_flag] + target.flags + extra_flags
+      flags = [target.backend_flag] + build_flags + extra_flags
       printed = capture("crystal", Unwind.compile_arguments(entry, base, host, release, flags,
         Builder.host_link_flags + target.link_flags), environment)
       transcript.try &.print(printed)
@@ -381,11 +405,23 @@ module Garnet::CLI
     end
 
     # Builds then runs the target with *arguments*, returning its exit status.
-    def run(arguments : Array(String), release : Bool = false) : Int32
+    # Profiling builds record their session to *session* (by default
+    # `#profile_session_path`), passed to the game as `GARNET_PROFILE`.
+    def run(arguments : Array(String), release : Bool = false, session : String? = nil) : Int32
       raise Error.new("garnet run supports desktop targets; use garnet build for #{target.name}") unless target.platform == "desktop"
       executable = build(release)
-      status = Process.run(executable, arguments, chdir: project.dir, input: Process::Redirect::Inherit,
+      environment = {} of String => String
+      recorded = nil
+      if profiling?
+        recorded = File.expand_path(session || profile_session_path)
+        Dir.mkdir_p(File.dirname(recorded))
+        environment["GARNET_PROFILE"] = recorded
+      end
+      status = Process.run(executable, arguments, env: environment, chdir: project.dir, input: Process::Redirect::Inherit,
         output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      if recorded
+        context.output.puts File.exists?(recorded) ? "garnet: profile session: #{recorded}" : "garnet: no profile session was written to #{recorded}"
+      end
       status.exit_code? || 1
     end
 
@@ -434,8 +470,8 @@ module Garnet::CLI
     # package, and returns the directory. Serve it over HTTP to play.
     def build_web(release : Bool, output : String?) : String
       script = web_script
-      directory = File.expand_path(output || File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}"))
-      context.output.puts "garnet: building #{project.name} for the web (#{target.name}, #{release ? "release" : "debug"})"
+      directory = File.expand_path(output || File.join(project_state, "build", "#{target.name}-#{variant(release)}"))
+      context.output.puts "garnet: building #{project.name} for the web (#{target.name}, #{variant(release)})"
       run!(script, web_arguments(release, directory), web_environment)
       directory
     end
@@ -461,7 +497,7 @@ module Garnet::CLI
         arguments << "--preload" << "#{project.path(source)}@#{destination}"
       end
       target.shell.try { |shell| arguments << "--shell" << project.path(shell) }
-      target.flags.each { |flag| arguments << "--crystal-flag" << flag }
+      build_flags.each { |flag| arguments << "--crystal-flag" << flag }
       arguments << "--crystal-flag" << target.backend_flag
       arguments << entry << directory
     end
@@ -479,7 +515,7 @@ module Garnet::CLI
         raise Error.new("iOS builds require macOS and Xcode")
       {% end %}
       gc = ENV["GARNET_IOS_GC_SOURCE"]? || raise Error.new("Set GARNET_IOS_GC_SOURCE to a Boehm GC source tree for iOS builds")
-      work = File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}")
+      work = File.join(project_state, "build", "#{target.name}-#{variant(release)}")
       Dir.mkdir_p(work)
       app = File.expand_path(output || File.join(work, "#{project.executable}.app"))
       deployment = target.deployment_target
@@ -498,7 +534,7 @@ module Garnet::CLI
       arguments = ["build", entry, "--cross-compile", "--target", "aarch64-apple-ios#{deployment}",
                    "-Ddarwin", "-Dunix", "-Dios", target.backend_flag, "-o", object]
       arguments << "--release" if release
-      arguments.concat(target.flags)
+      arguments.concat(build_flags)
       run!("crystal", arguments, environment)
       Dir.mkdir_p(app)
       sdk = capture("xcrun", ["--sdk", "iphoneos", "--show-sdk-path"]).strip
