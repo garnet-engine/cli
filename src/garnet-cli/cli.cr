@@ -26,8 +26,10 @@ module Garnet::CLI
                                             schema scene|operations, each with [--scene ID]; prints JSON
       asset [--target T] [--release] COMMAND
                                             Run an asset command in the project's editor build:
-                                            list [--kind K] | import PATH [--kind K] [--id ID] |
-                                            move ID PATH | reimport ID | settings ID [KEY=VALUE ...]; prints JSON
+                                            list [--kind K] | kinds | import PATH [--kind K] [--id ID] |
+                                            move ID PATH | reimport ID | settings ID [KEY=VALUE ...] |
+                                            apply ID FILE [--dry-run] [--revision N] | validate [ID] |
+                                            schema KIND [--operations] [--schema NAME]; prints JSON
       build [--target T] [--release] [-o FILE] [--json] [--timings]
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
@@ -290,7 +292,7 @@ module Garnet::CLI
       split += SCENE_OPTIONS[flag] ? 2 : 1
     end
     command = arguments[split..]? || [] of String
-    raise Error.new("garnet asset needs a command: list, import PATH, move ID PATH, reimport ID or settings ID [KEY=VALUE ...]") if command.empty?
+    raise Error.new("garnet asset needs a command: list, kinds, import PATH, move ID PATH, reimport ID, settings ID [KEY=VALUE ...], apply ID FILE, validate [ID] or schema KIND") if command.empty?
     project_dir = nil
     target = nil
     release = false
