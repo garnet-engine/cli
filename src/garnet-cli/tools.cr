@@ -55,7 +55,11 @@ module Garnet::CLI
         @context.output << File.read(log_path) if File.file?(log_path)
         status
       ensure
-        File.delete?(log_path)
+        begin
+          File.delete?(log_path)
+        rescue IO::Error
+          # Ignore Windows sharing violation if a background MSVC helper holds the handle.
+        end
       end
     end
 
