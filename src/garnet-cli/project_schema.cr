@@ -54,10 +54,21 @@ module Garnet::CLI
               json.field("specs") { strings(json, "Spec files, directories or globs for garnet test") }
               json.field("targets") { targets(json) }
               json.field("default_target") { string(json, "The target used without --target (default: the first)") }
+              json.field("permissions") { permissions(json) }
             end
           end
         end
       end)
+    end
+
+    private def self.permissions(json : JSON::Builder) : Nil
+      closed_object(json, "Platform permissions the game opts into, each with the usage description shown when the system asks the player") do
+        json.field("microphone") do
+          string(json, "Why the game records audio. Adds NSMicrophoneUsageDescription to macOS and iOS bundles, " \
+                       "RECORD_AUDIO to generated Android manifests, and the audio-input entitlement to hardened macOS bundles",
+            min_length: 1, nullable: false)
+        end
+      end
     end
 
     private def self.editor(json : JSON::Builder) : Nil

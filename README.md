@@ -59,6 +59,34 @@ importer shards. For example, textures ship as BC7 or ASTC KTX2 under their
 original names, and the game's first import passes them through unchanged.
 Untracked files ship as they are.
 
+## Permissions
+
+Games that use a platform permission opt in under `permissions` in
+`garnet.project.json`, with the usage description the system shows the
+player when it asks:
+
+```json
+"permissions": {"microphone": "Talk to your crew over voice chat"}
+```
+
+`microphone` (for garnet-audio's microphone capture) adds:
+
+- `NSMicrophoneUsageDescription` to the `Info.plist` of macOS bundles
+  (`garnet bundle`) and of iOS apps, where it's added to the target's
+  `info_plist` unless that file already defines it (it must be an XML
+  plist);
+- the `com.apple.security.device.audio-input` entitlement when
+  `garnet bundle` signs with the hardened runtime
+  (`GARNET_MACOS_SIGN_IDENTITY`). With `GARNET_MACOS_ENTITLEMENTS` that file
+  is used instead, with a warning if it lacks the entitlement;
+- `<uses-permission android:name="android.permission.RECORD_AUDIO" />` to
+  generated Android manifests. A target's own `manifest` is used as it is,
+  with a warning if it doesn't declare the permission.
+
+Without the field nothing is declared. Android also asks for the
+permission at run time; that is the game's (or host's) job. `garnet schema
+project` documents the field.
+
 ## Web builds
 
 A target with `"platform": "web"` builds the game for browsers

@@ -33,6 +33,47 @@ describe Garnet::CLI::Bundler do
     plist.should contain "<key>CFBundleIdentifier</key><string>org.example.salt</string>"
     plist.should contain "<key>CFBundleShortVersionString</key><string>0.1.0</string>"
     plist.should contain "<key>CFBundleIconFile</key><string>Salt.icns</string>"
+    plist.should_not contain "NSMicrophoneUsageDescription"
+    Garnet::CLI::Bundler.entitlements(project).should be_nil
+  end
+
+  it "declares microphone access only when the project opts in" do
+    project = Garnet::CLI::Project.parse(%({"schema": 1, "name": "Voice", "app_id": "org.example.voice", "entry": "main.cr",
+      "permissions": {"microphone": "Voice chat & commands"}, "targets": {"desktop": {}}}), "/game", check_files: false)
+    plist = Garnet::CLI::Bundler.info_plist(project)
+    plist.should contain "<key>NSMicrophoneUsageDescription</key><string>Voice chat &amp; commands</string>"
+    plist.should end_with "</dict>\n</plist>\n"
+
+    ios = <<-PLIST
+      <?xml version="1.0" encoding="UTF-8"?>
+      <plist version="1.0">
+      <dict>
+        <key>CFBundleName</key><string>Voice</string>
+      </dict>
+      </plist>
+      PLIST
+    added = Garnet::CLI::Bundler.add_usage_descriptions(ios, project)
+    added.should contain "  <key>NSMicrophoneUsageDescription</key><string>Voice chat &amp; commands</string>\n</dict>"
+    # A plist that already says why keeps its own text.
+    Garnet::CLI::Bundler.add_usage_descriptions(added.sub("Voice chat &amp; commands", "Custom"), project).should_not contain "Voice chat"
+    expect_raises(Garnet::CLI::Error, /XML property list/) { Garnet::CLI::Bundler.add_usage_descriptions("bplist00", project) }
+    plain = Garnet::CLI::Project.parse(%({"schema": 1, "name": "Quiet", "app_id": "org.example.quiet", "entry": "main.cr",
+      "targets": {"desktop": {}}}), "/game", check_files: false)
+    Garnet::CLI::Bundler.add_usage_descriptions(ios, plain).should eq ios
+
+    Garnet::CLI::Bundler.entitlements(project).to_s.should contain "<key>com.apple.security.device.audio-input</key><true/>"
+    with_tree({"custom.plist" => "<plist><dict></dict></plist>"}) do |work|
+      output = IO::Memory.new
+      # Ad-hoc signing has no hardened runtime, so it needs no entitlements.
+      Garnet::CLI::Bundler.entitlement_options(project, false, work, nil, output).should be_empty
+      options = Garnet::CLI::Bundler.entitlement_options(project, true, work, nil, output)
+      options.should eq ["--entitlements", File.join(work, "entitlements.plist")]
+      File.read(options[1]).should contain "audio-input"
+      Garnet::CLI::Bundler.entitlement_options(plain, true, work, nil, output).should be_empty
+      custom = File.join(work, "custom.plist")
+      Garnet::CLI::Bundler.entitlement_options(project, true, work, custom, output).should eq ["--entitlements", custom]
+      output.to_s.should contain "lacks com.apple.security.device.audio-input"
+    end
   end
 end
 

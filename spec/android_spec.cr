@@ -188,6 +188,16 @@ describe Garnet::CLI::Android do
     Garnet::CLI::Android.libraries(["ERR_get_error"]).should eq ["crypto"]
   end
 
+  it "declares RECORD_AUDIO when the project opts into the microphone" do
+    source = %({"schema": 1, "name": "Voice", "app_id": "org.example.voice", "entry": "main.cr", ) +
+             %("permissions": {"microphone": "Voice chat"}, "targets": {"phone": {"platform": "android"}}})
+    voice = Garnet::CLI::Project.parse(source, "/game", check_files: false)
+    Garnet::CLI::Android.permission_names(voice).should eq ["android.permission.RECORD_AUDIO"]
+    manifest = Garnet::CLI::Android.manifest(voice, voice.target("phone"))
+    manifest.should contain %(\n  <uses-permission android:name="android.permission.RECORD_AUDIO" />\n  <application)
+    Garnet::CLI::Android.permission_names(project).should be_empty
+  end
+
   it "generates a code-less NativeActivity manifest" do
     manifest = Garnet::CLI::Android.manifest(project, target)
     manifest.should contain %(package="org.example._9_lives")
@@ -201,6 +211,7 @@ describe Garnet::CLI::Android do
     manifest.should contain %(<meta-data android:name="android.app.lib_name" android:value="main" />)
     manifest.should contain %(android:glEsVersion="0x00030000")
     manifest.should start_with %(<?xml version="1.0" encoding="utf-8"?>\n)
+    manifest.should_not contain "uses-permission"
   end
 
   it "derives package names and version codes" do

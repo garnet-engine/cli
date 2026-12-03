@@ -106,10 +106,13 @@ module Garnet::CLI
     # Prefix of the synthetic shard name that stands for a project in a dependency graph.
     ROOT_PREFIX = "project:"
 
-    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
+    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
     TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
                    "preload", "title", "shell", "target_sdk", "orientation", "manifest"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
+    # Platform permissions a project can opt into under `permissions`, each
+    # with the usage description shown when the system asks the player.
+    PERMISSIONS = {"microphone"}
     # Keys of one `editor.profiles` entry.
     PROFILE_KEYS = {"label", "modes", "plugins"}
     # Value formats, shared by the parser and `ProjectSchema`.
@@ -176,6 +179,9 @@ module Garnet::CLI
     getter specs : Array(String)
     getter targets : Hash(String, ProjectTarget)
     getter default_target : String
+    # Opted-in platform permissions (see `PERMISSIONS`) and the usage
+    # description of each, from `permissions`.
+    getter permissions : Hash(String, String)
 
     def initialize(@dir, @name, @app_id, @version, @build, @executable, @entry, @garnet,
                    @dependencies, @asset_roots, @asset_manifest, @assets_embedded, @resources,
@@ -183,7 +189,15 @@ module Garnet::CLI
                    @handlers = [] of String, @editor_entry = nil,
                    @editor_dependencies = [] of String, @editor_flags = [] of String,
                    @editor_plugins = [] of String, @editor_profiles = [] of EditorProfile,
-                   @default_editor_profile = nil)
+                   @default_editor_profile = nil, @permissions = {} of String => String)
+    end
+
+    # Why the game records from the microphone, when it opted in with
+    # `permissions.microphone`. Bundles then declare microphone access:
+    # `NSMicrophoneUsageDescription` on macOS and iOS, `RECORD_AUDIO` on
+    # Android.
+    def microphone_usage : String?
+      permissions["microphone"]?
     end
 
     # The editor profile named *name*, or `nil`.
@@ -375,6 +389,7 @@ module Garnet::CLI
         file("icon", icon) if icon
         specs = object.has_key?("specs") ? strings(object, "specs") : (Dir.exists?(File.join(@dir, "spec")) ? ["spec"] : [] of String)
         targets = target_map(object["targets"]?)
+        permissions = permission_map(object["permissions"]?)
         default_target = string(object, "default_target") || targets.keys.first? || ""
         if !targets.empty? && !targets.has_key?(default_target)
           problems << "default_target: #{default_target.inspect} is not one of the targets"
@@ -383,7 +398,31 @@ module Garnet::CLI
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
           targets, default_target, handlers, editor[:entry], editor[:dependencies], editor[:flags], editor[:plugins],
-          editor[:profiles], editor[:profile])
+          editor[:profiles], editor[:profile], permissions)
+      end
+
+      # `permissions`: permission name to the usage description players see.
+      private def permission_map(node : JSON::Any?) : Hash(String, String)
+        result = {} of String => String
+        return result if node.nil?
+        object = node.as_h?
+        unless object
+          problems << "permissions: expected an object mapping #{PERMISSIONS.join(", ")} to a usage description"
+          return result
+        end
+        object.each do |name, value|
+          unless PERMISSIONS.includes?(name)
+            problems << "permissions.#{name}: unknown permission; known: #{PERMISSIONS.join(", ")}"
+            next
+          end
+          text = value.as_s?
+          if text.nil? || text.blank?
+            problems << "permissions.#{name}: expected the usage description shown when the system asks the player"
+          else
+            result[name] = text
+          end
+        end
+        result
       end
 
       private def unknown(object : Hash(String, JSON::Any), allowed, prefix : String) : Nil

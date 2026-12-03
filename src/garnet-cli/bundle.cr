@@ -170,8 +170,61 @@ module Garnet::CLI
         entries.each { |key, value| io << "  <key>" << key << "</key><string>" << escape(value) << "</string>\n" }
         io << "  <key>CFBundleIconFile</key><string>" << escape(icon) << "</string>\n" if icon
         io << "  <key>NSHighResolutionCapable</key><true/>\n"
+        usage_descriptions(project).each { |key, value| io << "  <key>" << key << "</key><string>" << escape(value) << "</string>\n" }
         io << "</dict>\n</plist>\n"
       end
+    end
+
+    # The Info.plist usage-description keys for the permissions *project*
+    # opted into, such as `NSMicrophoneUsageDescription`.
+    def self.usage_descriptions(project : Project) : Hash(String, String)
+      keys = {} of String => String
+      project.microphone_usage.try { |text| keys["NSMicrophoneUsageDescription"] = text }
+      keys
+    end
+
+    # *plist* (an XML property list, such as an iOS target's `info_plist`)
+    # with the project's usage descriptions added where it doesn't already
+    # define them. Raises `Error` for a plist that isn't XML.
+    def self.add_usage_descriptions(plist : String, project : Project) : String
+      missing = usage_descriptions(project).reject { |key, _| plist.includes?("<key>#{key}</key>") }
+      return plist if missing.empty?
+      close = plist.rindex("</dict>") || raise Error.new("Info.plist must be an XML property list to add #{missing.keys.join(", ")}")
+      lines = missing.join { |key, value| "  <key>#{key}</key><string>#{escape(value)}</string>\n" }
+      plist.insert(close, lines)
+    end
+
+    # Entitlements for a hardened-runtime macOS bundle that *project* needs,
+    # or `nil`: microphone access needs `com.apple.security.device.audio-input`.
+    def self.entitlements(project : Project) : String?
+      return unless project.microphone_usage
+      String.build do |io|
+        io << %(<?xml version="1.0" encoding="UTF-8"?>\n)
+        io << %(<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n)
+        io << %(<plist version="1.0">\n<dict>\n)
+        io << "  <key>" << AUDIO_INPUT << "</key><true/>\n"
+        io << "</dict>\n</plist>\n"
+      end
+    end
+
+    # The hardened-runtime entitlement for microphone access.
+    AUDIO_INPUT = "com.apple.security.device.audio-input"
+
+    # `codesign` options naming the app's entitlements: the
+    # `GARNET_MACOS_ENTITLEMENTS` file when set, else what *project* needs
+    # under the hardened runtime (*hardened*), written to *work*.
+    def self.entitlement_options(project : Project, hardened : Bool, work : String, custom : String?, output : IO) : Array(String)
+      if custom
+        if project.microphone_usage && hardened && !File.read(custom).includes?(AUDIO_INPUT)
+          output.puts "garnet: warning: #{custom} lacks #{AUDIO_INPUT}; the hardened runtime will deny microphone access"
+        end
+        return ["--entitlements", custom]
+      end
+      return [] of String unless hardened
+      plist = entitlements(project) || return [] of String
+      path = File.join(work, "entitlements.plist")
+      File.write(path, plist)
+      ["--entitlements", path]
     end
 
     private def self.escape(text : String) : String
@@ -229,7 +282,8 @@ module Garnet::CLI
         identity = ENV["GARNET_MACOS_SIGN_IDENTITY"]? || "-"
         options = identity == "-" ? [] of String : ["--options", "runtime", "--timestamp"]
         libraries.sign(identity, options)
-        app_options = ENV["GARNET_MACOS_ENTITLEMENTS"]?.try { |path| ["--entitlements", path] } || [] of String
+        app_options = Bundler.entitlement_options(project, identity != "-", staging, ENV["GARNET_MACOS_ENTITLEMENTS"]?,
+          @builder.context.output)
         MacLibraries.run("codesign", ["--force", "--sign", identity] + options + app_options + [app])
         MacLibraries.run("codesign", ["--verify", "--deep", "--strict", app])
         File.rename(app, output)

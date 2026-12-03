@@ -65,6 +65,10 @@ describe Garnet::CLI::ProjectSchema do
     target["properties"].as_h.keys.sort!.should eq(Garnet::CLI::Project::TARGET_KEYS.to_a.sort)
     target["properties"]["backend"]["enum"].as_a.map(&.as_s).should eq(%w[gl vulkan metal d3d12])
     schema["properties"]["app_id"]["pattern"].should eq(Garnet::CLI::Project::APP_ID)
+    permissions = schema["properties"]["permissions"]
+    permissions["additionalProperties"].as_bool.should be_false
+    permissions["properties"].as_h.keys.should eq(Garnet::CLI::Project::PERMISSIONS.to_a)
+    permissions["properties"]["microphone"]["minLength"].should eq(1)
   end
 
   it "describes editor profiles" do
