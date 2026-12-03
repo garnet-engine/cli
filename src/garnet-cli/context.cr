@@ -107,6 +107,48 @@ module Garnet::CLI
       nil
     end
 
+    # The outcome of updating one fetched shard.
+    record DependencyUpdate, name : String, summary : String, failed : Bool = false do
+      def failed? : Bool
+        failed
+      end
+    end
+
+    # Pulls the latest commits into the shards `#fetch` cloned under
+    # `.garnet/deps` (all of them, or those in *names*). A checkout on a
+    # branch fast-forwards to its remote; one pinned to a commit or tag
+    # (a detached HEAD) stays as it is. Native libraries rebuild on the next
+    # build because their inputs changed.
+    def update_fetched(names : Array(String) = [] of String) : Array(DependencyUpdate)
+      dir = workspace.deps_dir
+      return [] of DependencyUpdate unless Dir.exists?(dir)
+      children = Dir.children(dir).select { |child| Dir.exists?(File.join(dir, child, ".git")) }.sort!
+      unknown = names - children
+      raise Error.new("No fetched shard named #{unknown.join(", ")} in #{dir}") unless unknown.empty?
+      children.select! { |child| names.includes?(child) } unless names.empty?
+      children.map { |child| update_checkout(child, File.join(dir, child)) }
+    end
+
+    private def update_checkout(name : String, checkout : String) : DependencyUpdate
+      branch = git_output(["-C", checkout, "symbolic-ref", "--quiet", "--short", "HEAD"])
+      return DependencyUpdate.new(name, "pinned at #{git_output(["-C", checkout, "rev-parse", "--short", "HEAD"]) || "?"}, left as is") unless branch
+      before = git_output(["-C", checkout, "rev-parse", "--short", "HEAD"])
+      git(["-C", checkout, "pull", "--ff-only", "--quiet"])
+      after = git_output(["-C", checkout, "rev-parse", "--short", "HEAD"])
+      DependencyUpdate.new(name, before == after ? "#{branch} already at #{after}" : "#{branch} #{before} -> #{after}")
+    rescue error : Error
+      DependencyUpdate.new(name, error.message || "update failed", failed: true)
+    end
+
+    # The trimmed standard output of a git command, or nil when it fails.
+    private def git_output(arguments : Array(String)) : String?
+      io = IO::Memory.new
+      status = Process.run("git", arguments, output: io, error: Process::Redirect::Close)
+      status.success? ? io.to_s.strip.presence : nil
+    rescue File::NotFoundError | IO::Error
+      nil
+    end
+
     private def git(arguments : Array(String)) : Nil
       status = Process.run("git", arguments, output: Process::Redirect::Close, error: output)
       raise Error.new("git #{arguments.first} failed") unless status.success?

@@ -43,6 +43,8 @@ module Garnet::CLI
       natives [SCOPE] [--force]             Build stale native libraries
       deps graph [SCOPE]                    Print the dependency graph
       deps check [--project DIR] [--strict] Check requires against declarations
+      deps fetch [SCOPE]                    Fetch missing remote shards
+      deps update [NAME...]                 Pull the latest commits of fetched shards
       version
 
     SCOPE is any mix of --project DIR [--target T], --shard NAME and --for PATH
@@ -476,8 +478,13 @@ module Garnet::CLI
       graph = context.graph(scope_roots(scope, context), scope.development)
       output.puts "#{graph.shards.size} shards resolved, #{graph.missing.size} missing"
       graph.missing.empty? ? 0 : 1
+    when "update"
+      names = parse(arguments, "garnet deps update [NAME...]") { }
+      updates = Context.open.update_fetched(names)
+      updates.each { |update| output.puts "#{update.name}: #{update.summary}" }
+      updates.any?(&.failed?) ? 1 : 0
     else
-      raise Error.new("Unknown deps action #{action.inspect}; use graph, check or fetch")
+      raise Error.new("Unknown deps action #{action.inspect}; use graph, check, fetch or update")
     end
   end
 
