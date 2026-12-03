@@ -1,3 +1,5 @@
+require "./android"
+
 module Garnet::CLI
   # Checks the toolchain Garnet builds need and explains how to fix gaps.
   class Doctor
@@ -13,7 +15,7 @@ module Garnet::CLI
       SemanticVersion.parse(match[1]) >= minimum
     end
 
-    # *scopes* narrows optional checks: `vulkan`, `ios`, `web`. Empty checks everything.
+    # *scopes* narrows optional checks: `vulkan`, `ios`, `web`, `android`. Empty checks everything.
     def initialize(@scopes : Array(String) = [] of String)
     end
 
@@ -37,6 +39,7 @@ module Garnet::CLI
         results << tool("glslangValidator", ["--version"], false, "Compiles renderer-vulkan shaders; part of the Vulkan SDK")
       end
       web_checks(results) if wants?("web")
+      android_tools(results) if wants?("android")
       {% if flag?(:darwin) %}
         if wants?("ios")
           xcode = version("xcode-select", ["-p"])
@@ -53,10 +56,47 @@ module Garnet::CLI
       results
     end
 
-    # Whether the desktop libraries matter: every scope but `web` alone,
-    # since web builds compile their own HarfBuzz and use the browser's GL.
+    # Whether the desktop libraries matter: not for `web` or `android`
+    # alone, since those builds compile what they link and use the
+    # browser's or the device's GL.
     private def desktop? : Bool
-      @scopes.empty? || !@scopes.all?(&.==("web"))
+      @scopes.empty? || !@scopes.all? { |scope| scope == "web" || scope == "android" }
+    end
+
+    # The Android toolchain, plus the host tools Android builds run.
+    private def android_tools(results : Array(Check)) : Nil
+      results.concat(Doctor.android_checks)
+      results << tool("perl", ["-e", "print qq(perl $^V)"], false, "Configures OpenSSL for Android builds")
+      results << tool("java", ["-version"], false, "Runs keytool and apksigner for Android builds (brew install openjdk@21, or set JAVA_HOME)")
+      results << tool("adb", ["version"], false, "Installs APKs on devices and emulators; part of the SDK platform-tools")
+    end
+
+    # The Android SDK and NDK pieces `garnet build` uses for `android`
+    # targets, found from *env* (see `Android.sdk` and `Android.ndk`).
+    def self.android_checks(env = ENV, api : Int32 = 35) : Array(Check)
+      results = [] of Check
+      sdk = Android.sdk(env)
+      results << Check.new("Android SDK", !sdk.nil?, sdk || "not found", false,
+        "Install the Android command-line tools and export ANDROID_HOME (brew install --cask android-commandlinetools)")
+      ndk = Android.ndk(env)
+      clang = ndk.try { |dir| Android.clang(dir) }
+      results << Check.new("Android NDK", !clang.nil? && File.exists?(clang), ndk.try { |dir| ndk_version(dir) } || "not found", false,
+        "Install the NDK (sdkmanager \"ndk;27.2.12479018\" or brew install --cask android-ndk) and export ANDROID_NDK_HOME")
+      tools = sdk.try { |dir| Android.build_tools(dir) }
+      missing = tools ? {"aapt2", "zipalign", "apksigner"}.reject { |name| File.exists?(File.join(tools, name)) } : [] of String
+      results << Check.new("Android build-tools", !tools.nil? && missing.empty?,
+        tools ? (missing.empty? ? tools : "#{tools} lacks #{missing.join(", ")}") : "not found", false,
+        "sdkmanager \"build-tools;35.0.0\"")
+      jar = sdk.try { |dir| Android.platform_jar(dir, api) }
+      results << Check.new("Android platform", !jar.nil?, jar || "not found", false, "sdkmanager \"platforms;android-#{api}\"")
+      results
+    end
+
+    # The NDK's `Pkg.Revision`, or its directory when unreadable.
+    private def self.ndk_version(ndk : String) : String
+      properties = File.join(ndk, "source.properties")
+      revision = File.file?(properties) ? File.read(properties).lines.find(&.starts_with?("Pkg.Revision")) : nil
+      revision ? "#{revision.partition('=').last.strip} at #{ndk}" : ndk
     end
 
     # The system libraries desktop builds link.

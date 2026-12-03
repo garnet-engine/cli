@@ -1,0 +1,210 @@
+require "./spec_helper"
+
+private PROJECT = <<-JSON
+  {
+    "$schema": "https://garnet-engine.org/schema/project.json",
+    "schema": 1,
+    "name": "Star & Pilot",
+    "app_id": "org.example.9-lives",
+    "version": "1.2.3",
+    "build": "42.1",
+    "entry": "src/main.cr",
+    "handlers": ["src/handlers.cr"],
+    "dependencies": ["garnet-engine"],
+    "assets": {"roots": ["content/assets"], "manifest": "assets.source.json"},
+    "resources": [{"from": "README.md"}, {"from": "fonts/a.ttf", "to": "Fonts/a.ttf"}],
+    "scenes": {"paths": ["assets/intro.json"], "start": "assets/intro.json"},
+    "editor": {"plugins": ["editor/tool.cr"]},
+    "specs": ["spec"],
+    "targets": {
+      "desktop": {"backend": "gl"},
+      "phone": {"platform": "android", "entry": "android.cr", "flags": ["-Dstar"], "link": ["libs/libfoo.a", "-lfoo"],
+                "link_flags": ["-Wl,--gc-sections"], "deployment_target": "30", "orientation": "landscape"}
+    },
+    "default_target": "desktop"
+  }
+  JSON
+
+private def project : Garnet::CLI::Project
+  Garnet::CLI::Project.parse(PROJECT, "/game", check_files: false)
+end
+
+private def target : Garnet::CLI::ProjectTarget
+  project.target("phone")
+end
+
+describe Garnet::CLI::Android do
+  it "finds the SDK and NDK from the environment" do
+    with_tree({"sdk/ndk/26.1.10909125/source.properties" => "", "sdk/ndk/27.2.12479018/source.properties" => "", "ndk/x" => ""}) do |root|
+      sdk = File.join(root, "sdk")
+      Garnet::CLI::Android.sdk({"ANDROID_SDK_ROOT" => sdk}).should eq sdk
+      Garnet::CLI::Android.sdk({"ANDROID_HOME" => File.join(root, "missing"), "ANDROID_SDK_ROOT" => sdk}).should eq sdk
+      Garnet::CLI::Android.sdk({} of String => String).should be_nil
+      Garnet::CLI::Android.ndk({"ANDROID_HOME" => sdk}).should eq File.join(sdk, "ndk", "27.2.12479018")
+      Garnet::CLI::Android.ndk({"ANDROID_HOME" => sdk, "ANDROID_NDK_LATEST_HOME" => File.join(root, "ndk")}).should eq File.join(root, "ndk")
+      Garnet::CLI::Android.ndk({"ANDROID_NDK_HOME" => File.join(root, "ndk")}).should eq File.join(root, "ndk")
+    end
+  end
+
+  it "picks the newest build tools and the best platform jar" do
+    with_tree({"build-tools/34.0.0/aapt2" => "", "build-tools/35.0.0/aapt2" => "", "build-tools/9.0.0/aapt2" => "",
+               "platforms/android-33/android.jar" => "", "platforms/android-34/android.jar" => "", "platforms/android-36/README" => ""}) do |sdk|
+      Garnet::CLI::Android.build_tools(sdk).should eq File.join(sdk, "build-tools", "35.0.0")
+      Garnet::CLI::Android.platform_jar(sdk, 33).should eq File.join(sdk, "platforms", "android-33", "android.jar")
+      Garnet::CLI::Android.platform_jar(sdk, 35).should eq File.join(sdk, "platforms", "android-34", "android.jar")
+    end
+    Garnet::CLI::Android.platform_jar("/nonexistent", 35).should be_nil
+  end
+
+  it "builds the Crystal cross-compile arguments" do
+    Garnet::CLI::Android.crystal_arguments("/game/android.cr", "/w/Star", target, release: true).should eq [
+      "build", "/game/android.cr", "--cross-compile", "--target", "aarch64-linux-android30", "-Dgarnet_backend_gl",
+      "-o", "/w/Star", "--release", "-Dstar",
+    ]
+    Garnet::CLI::Android.crystal_arguments("/game/android.cr", "/w/Star", target, release: false).should_not contain "--release"
+  end
+
+  it "configures Boehm and PCRE2 for the NDK" do
+    gc = Garnet::CLI::Android.gc_arguments("/src/bdwgc", "/b/gc", "/ndk", 30)
+    gc.first(4).should eq ["-S", "/src/bdwgc", "-B", "/b/gc"]
+    gc.should contain "-DCMAKE_TOOLCHAIN_FILE=/ndk/build/cmake/android.toolchain.cmake"
+    gc.should contain "-DANDROID_ABI=arm64-v8a"
+    gc.should contain "-DANDROID_PLATFORM=android-30"
+    gc.should contain "-DCMAKE_POSITION_INDEPENDENT_CODE=ON"
+    pcre2 = Garnet::CLI::Android.pcre2_arguments("/src/pcre2", "/b/pcre2", "/ndk", 30)
+    pcre2.should contain "-DPCRE2_SUPPORT_JIT=ON"
+    pcre2.should contain "-DANDROID_PLATFORM=android-30"
+    Garnet::CLI::Android.openssl_arguments("/src/openssl", 30).first(3).should eq ["/src/openssl/Configure", "android-arm64", "-D__ANDROID_API__=30"]
+    environment = Garnet::CLI::Android.openssl_environment("/ndk", "/usr/bin")
+    environment["ANDROID_NDK_ROOT"].should eq "/ndk"
+    environment["PATH"].should eq "#{Garnet::CLI::Android.llvm("/ndk")}/bin:/usr/bin"
+  end
+
+  it "links libmain.so from the object, host, glue, Boehm and the target's inputs" do
+    arguments = Garnet::CLI::Android.link_arguments("/w/Star.o", "/engine/native/android/host.c", "/ndk", "/b/gc/libgc.a",
+      "/w/lib/arm64-v8a/libmain.so", target, ["/game/libs/libfoo.a", "-lfoo"])
+    arguments.first(2).should eq ["--target=aarch64-linux-android30", "-shared"]
+    arguments.should contain "-Wl,-soname,libmain.so"
+    glue = "/ndk/sources/android/native_app_glue"
+    objects = ["/w/Star.o", "/engine/native/android/host.c", "#{glue}/android_native_app_glue.c", "/b/gc/libgc.a",
+               "/game/libs/libfoo.a", "-lfoo", "-Wl,--gc-sections"]
+    start = arguments.index("/w/Star.o").should_not be_nil
+    arguments[start, objects.size].should eq objects
+    arguments.last(9).should eq ["-lEGL", "-lGLESv3", "-landroid", "-llog", "-lz", "-lm", "-ldl", "-o", "/w/lib/arm64-v8a/libmain.so"]
+    arguments.each_cons(2).any? { |pair| pair == ["-u", "ANativeActivity_onCreate"] }.should be_true
+  end
+
+  it "chooses static libraries from the object's undefined symbols" do
+    Garnet::CLI::Android.libraries(["GC_malloc", "eglSwapBuffers"]).should be_empty
+    Garnet::CLI::Android.libraries(["pcre2_compile_8", "EVP_DigestInit_ex"]).should eq ["pcre2", "crypto"]
+    Garnet::CLI::Android.libraries(["SSL_new"]).should eq ["ssl", "crypto"]
+    Garnet::CLI::Android.libraries(["ERR_get_error"]).should eq ["crypto"]
+  end
+
+  it "generates a code-less NativeActivity manifest" do
+    manifest = Garnet::CLI::Android.manifest(project, target)
+    manifest.should contain %(package="org.example._9_lives")
+    manifest.should contain %(android:versionCode="42")
+    manifest.should contain %(android:versionName="1.2.3")
+    manifest.should contain %(<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />)
+    manifest.should contain %(android:hasCode="false")
+    manifest.should contain %(android:label="Star &amp; Pilot")
+    manifest.should contain %(<activity android:name="android.app.NativeActivity")
+    manifest.should contain %(android:screenOrientation="landscape")
+    manifest.should contain %(<meta-data android:name="android.app.lib_name" android:value="main" />)
+    manifest.should contain %(android:glEsVersion="0x00030000")
+    manifest.should start_with %(<?xml version="1.0" encoding="utf-8"?>\n)
+  end
+
+  it "derives package names and version codes" do
+    Garnet::CLI::Android.package("com.my-studio.2d").should eq "com.my_studio._2d"
+    Garnet::CLI::Android.version_code("7").should eq 7
+    Garnet::CLI::Android.version_code("12.4.1").should eq 12
+    Garnet::CLI::Android.version_code("0").should eq 1
+  end
+
+  it "builds the aapt2, apksigner and keytool arguments" do
+    Garnet::CLI::Android.aapt2_arguments("/w/AndroidManifest.xml", "/sdk/android.jar", "/w/assets", "/w/base.apk").should eq [
+      "link", "--manifest", "/w/AndroidManifest.xml", "-I", "/sdk/android.jar", "-A", "/w/assets", "-o", "/w/base.apk",
+    ]
+    store = Garnet::CLI::Android.debug_keystore("/s/debug.keystore")
+    Garnet::CLI::Android.apksigner_arguments(store, "/w/aligned.apk", "/w/Star.apk").should eq [
+      "sign", "--ks", "/s/debug.keystore", "--ks-key-alias", "androiddebugkey", "--ks-pass", "pass:android",
+      "--key-pass", "pass:android", "--v4-signing-enabled", "false", "--out", "/w/Star.apk", "/w/aligned.apk",
+    ]
+    keytool = Garnet::CLI::Android.keytool_arguments("/s/debug.keystore")
+    keytool.first(3).should eq ["-genkeypair", "-keystore", "/s/debug.keystore"]
+    keytool.should contain "androiddebugkey"
+  end
+
+  it "reads a release keystore from the environment" do
+    Garnet::CLI::Android.release_keystore({} of String => String).should be_nil
+    store = Garnet::CLI::Android.release_keystore({"GARNET_ANDROID_KEYSTORE" => "/k/release.jks",
+                                                   "GARNET_ANDROID_KEYSTORE_PASSWORD" => "secret", "GARNET_ANDROID_KEY_ALIAS" => "upload"}).should_not be_nil
+    {store.path, store.password, store.key_alias, store.key_password}.should eq({"/k/release.jks", "secret", "upload", "secret"})
+    expect_raises(Garnet::CLI::Error, /GARNET_ANDROID_KEY_ALIAS/) do
+      Garnet::CLI::Android.release_keystore({"GARNET_ANDROID_KEYSTORE" => "/k/release.jks", "GARNET_ANDROID_KEYSTORE_PASSWORD" => "secret"})
+    end
+  end
+
+  it "indexes staged files for the host to extract" do
+    with_tree({"assets/a.png" => "a", "assets/scenes/intro.json" => "{}", "garnet.project.json" => "{}"}) do |root|
+      files = Garnet::CLI::Android.files(root)
+      files.sort.should eq ["assets/a.png", "assets/scenes/intro.json", "garnet.project.json"]
+      Garnet::CLI::Android.asset_index(files, "abc123").should eq "# garnet abc123\nassets/a.png\nassets/scenes/intro.json\ngarnet.project.json\n"
+    end
+  end
+
+  it "writes a runtime project file without build-only fields" do
+    runtime = JSON.parse(Garnet::CLI::Android.runtime_project(PROJECT, "phone"))
+    %w[$schema entry handlers editor specs dependencies].each { |key| runtime[key]?.should be_nil }
+    runtime["targets"].should eq JSON.parse(%({"phone": {"platform": "android"}}))
+    runtime["default_target"].should eq "phone"
+    runtime["assets"].should eq JSON.parse(%({"roots": ["assets"]}))
+    runtime["resources"].should eq JSON.parse(%([{"from": "README.md", "to": "README.md"}, {"from": "Fonts/a.ttf", "to": "Fonts/a.ttf"}]))
+    parsed = Garnet::CLI::Project.parse(runtime.to_json, "/device", check_files: false)
+    parsed.target.name.should eq "phone"
+    parsed.custom_entry?.should be_nil
+  end
+
+  it "adds libmain.so to an APK, keeping the other entries" do
+    with_tree({"libmain.so" => "ELF" * 100}) do |root|
+      base = File.join(root, "base.apk")
+      File.open(base, "w") do |file|
+        Compress::Zip::Writer.open(file) do |zip|
+          zip.add("AndroidManifest.xml", "<manifest/>")
+          zip.add("assets/garnet-assets.txt", "# garnet x\n")
+        end
+      end
+      output = File.join(root, "unaligned.apk")
+      Garnet::CLI::Android.add_library(base, File.join(root, "libmain.so"), output)
+      Compress::Zip::File.open(output) do |apk|
+        apk.entries.map(&.filename).should eq ["AndroidManifest.xml", "assets/garnet-assets.txt", "lib/arm64-v8a/libmain.so"]
+        apk["lib/arm64-v8a/libmain.so"].open(&.gets_to_end).should eq "ELF" * 100
+        apk["AndroidManifest.xml"].open(&.gets_to_end).should eq "<manifest/>"
+      end
+    end
+  end
+end
+
+describe "Garnet::CLI::Doctor.android_checks" do
+  it "passes with a complete SDK and NDK" do
+    clang = Garnet::CLI::Android.clang("ndk").lchop("ndk/")
+    with_tree({"sdk/build-tools/35.0.0/aapt2" => "", "sdk/build-tools/35.0.0/zipalign" => "", "sdk/build-tools/35.0.0/apksigner" => "",
+               "sdk/platforms/android-35/android.jar" => "", "ndk/#{clang}" => "", "ndk/source.properties" => "Pkg.Revision = 27.2.12479018\n"}) do |root|
+      checks = Garnet::CLI::Doctor.android_checks({"ANDROID_HOME" => File.join(root, "sdk"), "ANDROID_NDK_HOME" => File.join(root, "ndk")})
+      checks.map(&.name).should eq ["Android SDK", "Android NDK", "Android build-tools", "Android platform"]
+      checks.all?(&.ok).should be_true
+      checks[1].detail.should eq "27.2.12479018 at #{File.join(root, "ndk")}"
+    end
+  end
+
+  it "reports what is missing" do
+    with_tree({"sdk/build-tools/35.0.0/aapt2" => ""}) do |root|
+      checks = Garnet::CLI::Doctor.android_checks({"ANDROID_HOME" => File.join(root, "sdk")})
+      checks.map(&.ok).should eq [true, false, false, false]
+      checks[2].detail.should end_with "lacks zipalign, apksigner"
+      checks.none?(&.required).should be_true
+    end
+  end
+end

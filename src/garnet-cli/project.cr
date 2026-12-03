@@ -15,12 +15,17 @@ module Garnet::CLI
   # A build target in a project: which platform and graphics backend, with
   # extra shards and compiler flags.
   class ProjectTarget
-    PLATFORMS = {"desktop", "ios", "web"}
+    PLATFORMS = {"desktop", "ios", "web", "android"}
     BACKENDS  = {"gl", "vulkan", "metal"}
+    # Android: `android:screenOrientation` values a target may request.
+    ORIENTATIONS = {"unspecified", "landscape", "portrait", "sensorLandscape", "sensorPortrait", "fullSensor", "userLandscape", "userPortrait"}
+    # Android: the oldest API level Garnet builds for (Android 10).
+    MINIMUM_ANDROID_API = 29
 
     getter name : String
-    # `desktop` (the host OS through GLFW or AppKit), `ios`, or `web`
-    # (WebAssembly and WebGL2 through Emscripten and the `web` package).
+    # `desktop` (the host OS through GLFW or AppKit), `ios`, `web`
+    # (WebAssembly and WebGL2 through Emscripten and the `web` package), or
+    # `android` (an arm64 NativeActivity APK with GLES 3).
     getter platform : String
     # `gl`, `vulkan` or `metal`. The build defines `-Dgarnet_backend_<backend>`.
     getter backend : String
@@ -34,13 +39,14 @@ module Garnet::CLI
     getter link_flags : Array(String)
     # iOS: Info.plist to install in the app.
     getter info_plist : String?
-    # iOS: Objective-C host compiled into the app.
+    # iOS: Objective-C host compiled into the app. Android: a C
+    # NativeActivity host replacing the engine's `native/android/host.c`.
     getter host : String?
     # iOS: frameworks to link.
     getter frameworks : Array(String)
-    # iOS: extra link inputs (archives, sources or `-l` flags).
+    # iOS and Android: extra link inputs (archives, sources or `-l` flags).
     getter link : Array(String)
-    # iOS: minimum OS version.
+    # iOS: minimum OS version. Android: minimum API level (`minSdkVersion`).
     getter deployment_target : String
     # Web: files bundled into the page's virtual file system, each
     # `SOURCE@DESTINATION` with *SOURCE* relative to the project directory.
@@ -49,11 +55,23 @@ module Garnet::CLI
     getter title : String?
     # Web: a custom Emscripten shell page instead of the web package's.
     getter shell : String?
+    # Android: the API level the app targets (`targetSdkVersion`).
+    getter target_sdk : Int32
+    # Android: the activity's `screenOrientation`.
+    getter orientation : String
+    # Android: an AndroidManifest.xml used instead of the generated one.
+    getter manifest : String?
 
     def initialize(@name, @platform = "desktop", @backend = "gl", @entry = nil,
                    @dependencies = [] of String, @flags = [] of String, @link_flags = [] of String,
                    @info_plist = nil, @host = nil, @frameworks = [] of String, @link = [] of String,
-                   @deployment_target = "18.0", @preload = [] of String, @title = nil, @shell = nil)
+                   @deployment_target = "18.0", @preload = [] of String, @title = nil, @shell = nil,
+                   @target_sdk = 35, @orientation = "unspecified", @manifest = nil)
+    end
+
+    # The minimum OS version a target on *platform* gets by default.
+    def self.default_deployment_target(platform : String) : String
+      platform == "android" ? MINIMUM_ANDROID_API.to_s : "18.0"
     end
 
     # The flag that names this target's backend to `flag?` checks.
@@ -68,6 +86,15 @@ module Garnet::CLI
     def web? : Bool
       platform == "web"
     end
+
+    def android? : Bool
+      platform == "android"
+    end
+
+    # Android: the minimum API level as a number.
+    def min_sdk : Int32
+      deployment_target.to_i? || MINIMUM_ANDROID_API
+    end
   end
 
   # A garnet.project.json: what a game is, where its code and content live,
@@ -81,7 +108,7 @@ module Garnet::CLI
 
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target"}
     TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
-                   "preload", "title", "shell"}
+                   "preload", "title", "shell", "target_sdk", "orientation", "manifest"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
     # Keys of one `editor.profiles` entry.
     PROFILE_KEYS = {"label", "modes", "plugins"}
@@ -243,7 +270,9 @@ module Garnet::CLI
       if custom_entry?.nil? && target.entry.nil?
         base = base + ["garnet-engine", "garnet-scene-data"]
       end
-      if base.includes?("garnet-engine") && !target.ios?
+      if base.includes?("garnet-engine") && target.android?
+        base = base + ["garnet-renderer-gl"]
+      elsif base.includes?("garnet-engine") && !target.ios?
         case target.backend
         when "metal"
           base = base + ["garnet-renderer-metal", "appkit", "garnet-platform-glfw", "garnet-renderer-gl"]
@@ -541,6 +570,32 @@ module Garnet::CLI
         {strings(object, "paths", "scenes."), string(object, "start", "scenes.")}
       end
 
+      # Reads and checks the Android-only target fields: the target API
+      # level, the orientation and a custom manifest.
+      private def android_fields(fields : Hash(String, JSON::Any), prefix : String, platform : String,
+                                 deployment : String) : {Int32, String, String?}
+        target_sdk = 35
+        if node = fields["target_sdk"]?
+          target_sdk = node.as_i? || 0
+          problems << "#{prefix}target_sdk: expected an API level of at least #{ProjectTarget::MINIMUM_ANDROID_API}" if target_sdk < ProjectTarget::MINIMUM_ANDROID_API
+        end
+        orientation = string(fields, "orientation", prefix) || "unspecified"
+        unless ProjectTarget::ORIENTATIONS.includes?(orientation)
+          problems << "#{prefix}orientation: expected one of #{ProjectTarget::ORIENTATIONS.join(", ")}"
+        end
+        manifest = string(fields, "manifest", prefix)
+        file("#{prefix}manifest", manifest) if manifest
+        if platform == "android"
+          level = deployment.to_i?
+          if level.nil? || level < ProjectTarget::MINIMUM_ANDROID_API
+            problems << "#{prefix}deployment_target: Android needs an API level of at least #{ProjectTarget::MINIMUM_ANDROID_API}"
+          elsif level > target_sdk
+            problems << "#{prefix}deployment_target: API level #{level} is above target_sdk #{target_sdk}"
+          end
+        end
+        {target_sdk, orientation, manifest}
+      end
+
       private def target_map(node : JSON::Any?) : Hash(String, ProjectTarget)
         result = {} of String => ProjectTarget
         object = node.try(&.as_h?)
@@ -565,6 +620,7 @@ module Garnet::CLI
           problems << "#{prefix}backend: expected one of #{ProjectTarget::BACKENDS.join(", ")}" unless ProjectTarget::BACKENDS.includes?(backend)
           problems << "#{prefix}backend: iOS targets use metal" if platform == "ios" && backend != "metal"
           problems << "#{prefix}backend: web targets use gl (WebGL2)" if platform == "web" && backend != "gl"
+          problems << "#{prefix}backend: Android targets use gl (GLES 3)" if platform == "android" && backend != "gl"
           preload = strings(fields, "preload", prefix)
           preload.each do |item|
             source, _, destination = item.partition('@')
@@ -590,10 +646,12 @@ module Garnet::CLI
             problems << "#{prefix}info_plist: required for iOS" unless info_plist
             problems << "#{prefix}host: required for iOS" unless host
           end
+          deployment = string(fields, "deployment_target", prefix) || ProjectTarget.default_deployment_target(platform)
+          target_sdk, orientation, manifest = android_fields(fields, prefix, platform, deployment)
           result[name] = ProjectTarget.new(name, platform, backend, entry,
             strings(fields, "dependencies", prefix), flags, strings(fields, "link_flags", prefix),
             info_plist, host, strings(fields, "frameworks", prefix), strings(fields, "link", prefix),
-            string(fields, "deployment_target", prefix) || "18.0", preload, string(fields, "title", prefix), shell)
+            deployment, preload, string(fields, "title", prefix), shell, target_sdk, orientation, manifest)
         end
         result
       end

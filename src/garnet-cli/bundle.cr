@@ -208,12 +208,7 @@ module Garnet::CLI
         [File.dirname(binary), frameworks, resources].each { |dir| Dir.mkdir_p(dir) }
         File.copy(source, binary)
         File.write(File.join(contents, "Info.plist"), Bundler.info_plist(project))
-        stage_assets(project, resources)
-        project.resources.each do |(from, to)|
-          destination = File.join(resources, to)
-          Dir.mkdir_p(File.dirname(destination))
-          copy(project.path(from), destination)
-        end
+        stage_content(resources)
         project.icon.try { |icon| File.copy(project.path(icon), File.join(resources, File.basename(icon))) }
         libraries = MacLibraries.new(source, frameworks, resources)
         libraries.bundle(binary)
@@ -242,6 +237,19 @@ module Garnet::CLI
         FileUtils.rm_rf(staging)
       end
       output
+    end
+
+    # Copies the game's runtime content into *resources*: its assets (staged
+    # with their imported artifacts for this target) and its extra
+    # `resources` files. Shared by macOS bundles and Android APKs.
+    def stage_content(resources : String) : Nil
+      project = @builder.project
+      stage_assets(project, resources)
+      project.resources.each do |(from, to)|
+        destination = File.join(resources, to)
+        Dir.mkdir_p(File.dirname(destination))
+        copy(project.path(from), destination)
+      end
     end
 
     private def stage_assets(project : Project, resources : String) : Nil

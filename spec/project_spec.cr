@@ -133,6 +133,32 @@ describe Garnet::CLI::Project do
     ]
   end
 
+  it "reads Android targets with their defaults and fields" do
+    android = parse(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "droid": {"platform": "android", "dependencies": ["garnet-engine"]}, "tv": {"platform": "android", "deployment_target": "31", "target_sdk": 34, "orientation": "sensorLandscape", "manifest": "AndroidManifest.xml"},)))
+    droid = android.target("droid")
+    droid.android?.should be_true
+    droid.backend.should eq "gl"
+    droid.min_sdk.should eq 29
+    droid.target_sdk.should eq 35
+    droid.orientation.should eq "unspecified"
+    droid.manifest.should be_nil
+    tv = android.target("tv")
+    {tv.min_sdk, tv.target_sdk, tv.orientation, tv.manifest}.should eq({31, 34, "sensorLandscape", "AndroidManifest.xml"})
+    android.root(droid).dependencies.map(&.name).should eq ["garnet-ecs", "garnet-engine", "garnet-renderer-gl"]
+  end
+
+  it "checks Android targets' backend, API levels and orientation" do
+    problems(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "droid": {"platform": "android", "backend": "vulkan", "deployment_target": "21", "target_sdk": 20, "orientation": "sideways"},))).should eq [
+      "targets.droid.backend: Android targets use gl (GLES 3)",
+      "targets.droid.target_sdk: expected an API level of at least 29",
+      "targets.droid.orientation: expected one of unspecified, landscape, portrait, sensorLandscape, sensorPortrait, fullSensor, userLandscape, userPortrait",
+      "targets.droid.deployment_target: Android needs an API level of at least 29",
+    ]
+    problems(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "droid": {"platform": "android", "deployment_target": "34", "target_sdk": 33},))).should eq [
+      "targets.droid.deployment_target: API level 34 is above target_sdk 33",
+    ]
+  end
+
   it "requires targets and the core fields" do
     problems(%({"schema": 1, "targets": {}})).should eq [
       "name: required", "app_id: required", "entry: required", "targets: required; name at least one target",

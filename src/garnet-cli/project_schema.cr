@@ -123,20 +123,29 @@ module Garnet::CLI
         json.field "propertyNames" { json.object { json.field "pattern", Project::TARGET } }
         json.field "additionalProperties" do
           closed_object(json, "A build target") do
-            json.field("platform") { choices(json, ProjectTarget::PLATFORMS, "desktop (default), ios or web") }
-            json.field("backend") { choices(json, ProjectTarget::BACKENDS, "Graphics backend (desktop default gl; iOS uses metal)") }
+            json.field("platform") { choices(json, ProjectTarget::PLATFORMS, "desktop (default), ios, web or android") }
+            json.field("backend") { choices(json, ProjectTarget::BACKENDS, "Graphics backend (desktop default gl; iOS uses metal; web and Android use gl)") }
             json.field("entry") { string(json, "This target's entry file") }
             json.field("dependencies") { strings(json, "Extra shards for this target") }
             json.field("flags") { flags(json) }
             json.field("link_flags") { strings(json, "Extra linker flags") }
             json.field("info_plist") { string(json, "Info.plist (required for iOS)") }
-            json.field("host") { string(json, "The native host source (required for iOS)") }
+            json.field("host") { string(json, "The native host source (required for iOS; Android defaults to the engine's)") }
             json.field("frameworks") { strings(json, "Apple frameworks to link") }
             json.field("link") { strings(json, "Extra native sources to compile and link") }
-            json.field("deployment_target") { string(json, "Minimum OS version (iOS default 18.0)") }
+            json.field("deployment_target") { string(json, "Minimum OS version (iOS default 18.0) or Android API level (default 29)") }
             json.field("preload") { strings(json, "Web: SOURCE@DESTINATION files bundled into the page's file system") }
             json.field("title") { string(json, "Web: the page title (the project name by default)") }
             json.field("shell") { string(json, "Web: a custom Emscripten shell page") }
+            json.field("target_sdk") do
+              json.object do
+                json.field "type", "integer"
+                json.field "minimum", ProjectTarget::MINIMUM_ANDROID_API
+                json.field "description", "Android: targetSdkVersion (default 35)"
+              end
+            end
+            json.field("orientation") { choices(json, ProjectTarget::ORIENTATIONS, "Android: the activity's screenOrientation") }
+            json.field("manifest") { string(json, "Android: an AndroidManifest.xml instead of the generated one") }
           end
         end
       end
