@@ -101,7 +101,7 @@ module Garnet::CLI
         "Generates the NDK builds of Boehm GC and PCRE2: put ninja.exe on PATH (it ships with the Visual Studio C++ CMake tools), " \
         "or sdkmanager \"cmake;3.31.6\"")
       msys2 = Android.msys2(env)
-      missing = msys2 ? {"perl", "make"}.reject { |name| File.file?(File.join(msys2, "usr", "bin", "#{name}.exe")) } : [] of String
+      missing = msys2 ? Android.msys2_missing(msys2) : [] of String
       detail = msys2.nil? ? "not found" : (missing.empty? ? msys2 : "#{msys2} lacks #{missing.join(", ")}")
       results << Check.new("MSYS2 (perl, make)", !msys2.nil? && missing.empty?, detail, false,
         "Builds OpenSSL for Android games that use it: install MSYS2 (https://www.msys2.org) and run `pacman -S make perl`; " \

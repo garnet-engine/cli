@@ -239,6 +239,16 @@ module Garnet::CLI
       File.file?(File.join(root, "usr", "bin", "bash.exe")) ? root : nil
     end
 
+    # What the MSYS2 at *root* lacks to build OpenSSL: `make`, `perl`, or
+    # the full perl's core modules (OpenSSL's Configure needs IPC::Cmd and
+    # with it Locale::Maketext::Simple, which a minimal perl-base lacks).
+    def self.msys2_missing(root : String) : Array(String)
+      missing = {"perl", "make"}.reject { |name| File.file?(File.join(root, "usr", "bin", "#{name}.exe")) }
+      modules = File.join(root, "usr", "share", "perl5", "core_perl", "Locale", "Maketext", "Simple.pm")
+      missing << "perl's core modules" if !missing.includes?("perl") && !File.file?(modules)
+      missing
+    end
+
     # A Windows *path* as MSYS2 programs spell it: `C:\a\b` is `/c/a/b`.
     def self.msys_path(path : String) : String
       posix = path.gsub('\\', '/')

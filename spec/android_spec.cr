@@ -302,8 +302,10 @@ describe "Garnet::CLI::Doctor.android_windows_checks" do
     with_tree({"msys/usr/bin/bash.exe" => "", "msys/usr/bin/perl.exe" => ""}) do |root|
       msys2 = Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "msys")}).find!(&.name.starts_with?("MSYS2"))
       msys2.ok.should be_false
-      msys2.detail.should eq "#{File.join(root, "msys")} lacks make"
+      msys2.detail.should eq "#{File.join(root, "msys")} lacks make, perl's core modules"
       File.write(File.join(root, "msys", "usr", "bin", "make.exe"), "")
+      Dir.mkdir_p(File.join(root, "msys", "usr", "share", "perl5", "core_perl", "Locale", "Maketext"))
+      File.write(File.join(root, "msys", "usr", "share", "perl5", "core_perl", "Locale", "Maketext", "Simple.pm"), "")
       Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "msys")}).find!(&.name.starts_with?("MSYS2")).ok.should be_true
       Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "none")}).find!(&.name.starts_with?("MSYS2")).detail.should eq "not found"
     end
