@@ -63,7 +63,7 @@ describe Garnet::CLI::ProjectSchema do
     schema["properties"]["editor"]["properties"].as_h.keys.sort!.should eq(Garnet::CLI::Project::EDITOR_KEYS.to_a.sort)
     target = schema["properties"]["targets"]["additionalProperties"]
     target["properties"].as_h.keys.sort!.should eq(Garnet::CLI::Project::TARGET_KEYS.to_a.sort)
-    target["properties"]["backend"]["enum"].as_a.map(&.as_s).should eq(%w[gl vulkan metal])
+    target["properties"]["backend"]["enum"].as_a.map(&.as_s).should eq(%w[gl vulkan metal d3d12])
     schema["properties"]["app_id"]["pattern"].should eq(Garnet::CLI::Project::APP_ID)
   end
 

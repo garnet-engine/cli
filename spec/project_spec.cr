@@ -61,6 +61,21 @@ describe Garnet::CLI::Project do
     project.combined_root.dependencies.map(&.name).should eq ["garnet-ecs", "garnet-renderer-metal"]
   end
 
+  it "wires the d3d12 desktop backend and its shard repository" do
+    d3d12 = parse(VALID.sub(
+      %("dependencies": ["garnet-ecs"],),
+      %("dependencies": ["garnet-engine"],),
+    ).sub(
+      %("desktop": {"backend": "gl"},),
+      %("desktop": {"backend": "gl"}, "desktop-d3d12": {"platform": "desktop", "backend": "d3d12"},),
+    ))
+    target = d3d12.target("desktop-d3d12")
+    target.backend.should eq "d3d12"
+    target.backend_flag.should eq "-Dgarnet_backend_d3d12"
+    d3d12.root(target).dependencies.map(&.name).should contain("garnet-platform-glfw-d3d12")
+    Garnet::CLI::Requirement.engine_repository("d3d12").should eq("garnet-engine/d3d12.cr")
+  end
+
   it "reads web targets and checks their backend and preloads" do
     web = %({"platform": "web", "entry": "web.cr", "title": "Star Pilot Web", "preload": ["assets@/assets"], "shell": "shell.html"})
     project = parse(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl"}, "browser": #{web},)))
@@ -120,7 +135,7 @@ describe Garnet::CLI::Project do
       "app_id: expected a reverse-DNS identifier such as org.example.game",
       "version: expected MAJOR.MINOR.PATCH",
       "resources[1].to: must stay inside the bundle's resources",
-      "targets.desktop.backend: expected one of gl, vulkan, metal",
+      "targets.desktop.backend: expected one of gl, vulkan, metal, d3d12",
       "default_target: \"web\" is not one of the targets",
     ]
   end

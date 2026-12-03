@@ -32,6 +32,7 @@ module Garnet::CLI
       "lib_stb_image" => "LibSTBImage",
       "appkit"        => "appkit.cr",
       "clipper"       => "clipper.cr",
+      "d3d12"         => "d3d12.cr",
       "egl"           => "egl.cr",
       "fribidi"       => "fribidi.cr",
       "gl"            => "gl.cr",

@@ -16,7 +16,7 @@ module Garnet::CLI
   # extra shards and compiler flags.
   class ProjectTarget
     PLATFORMS = {"desktop", "ios", "web", "android"}
-    BACKENDS  = {"gl", "vulkan", "metal"}
+    BACKENDS  = {"gl", "vulkan", "metal", "d3d12"}
     # Android: `android:screenOrientation` values a target may request.
     ORIENTATIONS = {"unspecified", "landscape", "portrait", "sensorLandscape", "sensorPortrait", "fullSensor", "userLandscape", "userPortrait"}
     # Android: the oldest API level Garnet builds for (Android 10).
@@ -27,7 +27,7 @@ module Garnet::CLI
     # (WebAssembly and WebGL2 through Emscripten and the `web` package), or
     # `android` (an arm64 NativeActivity APK with GLES 3).
     getter platform : String
-    # `gl`, `vulkan` or `metal`. The build defines `-Dgarnet_backend_<backend>`.
+    # `gl`, `vulkan`, `metal` or `d3d12`. The build defines `-Dgarnet_backend_<backend>`.
     getter backend : String
     # Overrides the project entry file, relative to the project directory.
     getter entry : String?
@@ -278,6 +278,8 @@ module Garnet::CLI
           base = base + ["garnet-renderer-metal", "appkit", "garnet-platform-glfw", "garnet-renderer-gl"]
         when "vulkan"
           base = base + ["garnet-platform-glfw-vulkan", "garnet-platform-glfw", "garnet-renderer-gl"]
+        when "d3d12"
+          base = base + ["garnet-platform-glfw-d3d12", "garnet-platform-glfw", "garnet-renderer-gl"]
         else
           base = base + ["garnet-platform-glfw", "garnet-renderer-gl"]
         end
