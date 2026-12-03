@@ -256,7 +256,87 @@ module Garnet::CLI
           env: environment, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
         raise Error.new("Staging assets from #{manifest} failed") unless status.success?
       else
-        project.asset_roots.each { |root| copy(project.path(root), File.join(resources, File.basename(root))) }
+        project.asset_roots.each do |asset_root|
+          source = project.path(asset_root)
+          destination = File.join(resources, File.basename(asset_root))
+          Bundler.copy_tree(source, destination)
+          stage_imports(source, destination) if Bundler.tracked?(source)
+        end
+      end
+    end
+
+    # Shards whose default importers change what ships (textures compress,
+    # models import); the staging tool links those the game depends on.
+    IMPORTER_SHARDS = {"garnet-graphics-stb", "garnet-model-gltf"}
+
+    # Replaces the tracked assets under *destination* (copied from asset
+    # root *source*) with their imported artifacts for this target's
+    # platform, such as BC7 or ASTC KTX2 textures under their original
+    # names. Untracked files stay as copied.
+    private def stage_imports(source : String, destination : String) : Nil
+      target = @builder.target
+      requires = @builder.graph.shards.map(&.name).select { |name| IMPORTER_SHARDS.includes?(name) }
+      tool = File.join(@builder.project_state, "stage-assets", "stage.cr")
+      Dir.mkdir_p(File.dirname(tool))
+      File.write(tool, Bundler.stage_tool(requires))
+      staged = File.join(Dir.tempdir, "garnet-stage-#{Process.pid}-#{Random::Secure.hex(4)}")
+      begin
+        environment = @builder.context.environment(@builder.graph, File.join(@builder.project_state, "cache", "stage-assets"))
+        status = Process.run("crystal", ["run", tool, "--", source, staged, target.platform, target.backend],
+          env: environment, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+        raise Error.new("Staging the imported assets of #{source} failed") unless status.success?
+        Bundler.copy_tree(staged, destination)
+      ensure
+        FileUtils.rm_rf(staged)
+      end
+    end
+
+    # The staging tool: imports every tracked asset under ARGV[0] with the
+    # platform overrides ARGV[2..] and writes the artifacts under ARGV[1].
+    def self.stage_tool(requires : Enumerable(String)) : String
+      String.build do |io|
+        io << "require \"garnet-content\"\n"
+        requires.each { |name| io << "require " << name.inspect << '\n' }
+        io << <<-'CRYSTAL'
+          database = Garnet::Content::AssetDatabase.new(ARGV[0], platforms: ARGV[2..])
+          database.register_defaults
+          database.scan
+          manifest = database.stage(ARGV[1])
+          puts "garnet: staged #{manifest.assets.size} imported assets"
+
+          CRYSTAL
+      end
+    end
+
+    # Whether *root* holds assets tracked by `.garnet.json` sidecars.
+    def self.tracked?(root : String) : Bool
+      return false unless Dir.exists?(root)
+      Dir.each_child(root) do |name|
+        next if name.starts_with?('.')
+        path = File.join(root, name)
+        return true if name.ends_with?(".garnet.json")
+        return true if Dir.exists?(path) && !File.symlink?(path) && tracked?(path)
+      end
+      false
+    end
+
+    # Copies *source* into *destination* recursively, merging with what is
+    # there and leaving out dot files and folders (`.garnet`, `.git`).
+    def self.copy_tree(source : String, destination : String) : Nil
+      unless Dir.exists?(source)
+        Dir.mkdir_p(File.dirname(destination))
+        File.copy(source, destination)
+        return
+      end
+      Dir.mkdir_p(destination)
+      inside = File.expand_path(destination)
+      Dir.each_child(source) do |name|
+        next if name.starts_with?('.')
+        from = File.join(source, name)
+        next if File.symlink?(from) && !File.exists?(from)
+        # Never copy the bundle being built into itself.
+        next if inside == File.expand_path(from) || inside.starts_with?(File.expand_path(from) + "/")
+        copy_tree(from, File.join(destination, name))
       end
     end
 

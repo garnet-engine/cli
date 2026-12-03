@@ -63,3 +63,32 @@ describe Garnet::CLI do
     errors.to_s.should contain "unknown command"
   end
 end
+
+describe Garnet::CLI::Bundler do
+  it "copies asset roots without dot folders and finds tracked assets" do
+    root = File.tempname("garnet-bundle-root")
+    Dir.mkdir_p(File.join(root, ".garnet", "artifacts"))
+    Dir.mkdir_p(File.join(root, "textures"))
+    File.write(File.join(root, ".garnet", "artifacts", "big"), "x")
+    File.write(File.join(root, "textures", "wood.png"), "png")
+    File.write(File.join(root, "textures", "wood.png.garnet.json"), "{}")
+    File.write(File.join(root, "notes.txt"), "keep")
+    destination = File.join(root, "dist", "Game.app", "Resources")
+    Garnet::CLI::Bundler.copy_tree(root, destination)
+    File.read(File.join(destination, "textures", "wood.png")).should eq "png"
+    File.exists?(File.join(destination, "notes.txt")).should be_true
+    Dir.exists?(File.join(destination, ".garnet")).should be_false
+    Dir.exists?(File.join(destination, "dist")).should be_false # not into itself
+    Garnet::CLI::Bundler.tracked?(root).should be_true
+    Garnet::CLI::Bundler.tracked?(File.join(root, ".garnet")).should be_false
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  it "writes a staging tool that links the importer shards" do
+    tool = Garnet::CLI::Bundler.stage_tool(["garnet-graphics-stb"])
+    tool.should contain(%(require "garnet-content"))
+    tool.should contain(%(require "garnet-graphics-stb"))
+    tool.should contain("platforms: ARGV[2..]")
+  end
+end

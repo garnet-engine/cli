@@ -34,6 +34,16 @@ handler file. crystalline (the editor Code mode's language server) needs it
 to know what to type-check. The game's dependencies stay in
 `garnet.project.json`; a project `shard.yml` only adds the shards it lists.
 
+## Bundles
+
+`garnet bundle` packages a desktop target as a macOS `.app`. Asset roots are
+copied without dot folders (`.garnet`, `.git`). Assets tracked by
+`.garnet.json` sidecars ship as their imported artifacts for the target's
+platform, through a small staging tool built against the project's
+importer shards. For example, textures ship as BC7 or ASTC KTX2 under their
+original names, and the game's first import passes them through unchanged.
+Untracked files ship as they are.
+
 ## Web builds
 
 A target with `"platform": "web"` builds the game for browsers
