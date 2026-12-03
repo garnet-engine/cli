@@ -1,11 +1,25 @@
 require "./android"
 require "./host"
+require "./windows_runtime"
 
 module Garnet::CLI
   # Checks the toolchain Garnet builds need and explains how to fix gaps.
   class Doctor
     # Minimum Crystal version the engine supports.
     MINIMUM_CRYSTAL = SemanticVersion.parse("1.19.1")
+
+    # The vcpkg command that installs the libraries text, UI and the editor link on Windows.
+    VCPKG_INSTALL = %(vcpkg install "harfbuzz[core]" fribidi libunibreak tree-sitter --triplet x64-windows)
+
+    # The vcpkg libraries Windows builds link: label, import library, and the
+    # name of the DLL it loads at run time (`nil` for static libraries).
+    # vcpkg may suffix the DLL's name with an ABI number (`fribidi-0.dll`).
+    VCPKG_LIBRARIES = [
+      {"HarfBuzz", "harfbuzz.lib", "harfbuzz"},
+      {"FriBidi", "fribidi.lib", "fribidi"},
+      {"libunibreak", "unibreak.lib", nil},
+      {"tree-sitter", "tree-sitter.lib", nil},
+    ] of {String, String, String?}
 
     # One check's outcome. *required* failures make `doctor` exit non-zero.
     record Check, name : String, ok : Bool, detail : String, required : Bool, hint : String? = nil
@@ -150,6 +164,10 @@ module Garnet::CLI
       results << Check.new("link.exe", !link.nil?, link || "not found", true, "Add the \"MSVC x64/x86 build tools\" component")
       sdk = windows_sdk(env)
       results << Check.new("Windows SDK", !sdk.nil?, sdk || "not found", true, "Add a Windows 10 or 11 SDK component in the Visual Studio Installer")
+      redist = WindowsRuntime.redist_dirs(env["VCToolsRedistDir"]?, msvc)
+      results << Check.new("Visual C++ runtime (redistributable DLLs)", !redist.empty?, redist.first? || "not found", false,
+        "Builds copy vcruntime140.dll and msvcp140.dll beside the .exe from here, so games start without the " \
+        "Visual C++ Redistributable; add the \"C++ x64/x86 build tools\" component")
       results.concat(windows_library_checks(libraries))
       results.concat(windows_vulkan_checks(env)) if vulkan
       results
@@ -164,6 +182,19 @@ module Garnet::CLI
       dll = find_file({"glfw3.dll"}, libraries)
       results << Check.new("glfw3.dll", !dll.nil? || glfw.try(&.ends_with?("glfw3.lib")) == true, dll || "not in CRYSTAL_LIBRARY_PATH or PATH", true,
         "Keep glfw3.dll beside glfw3dll.lib (lib-vc2022), so builds copy it beside the .exe")
+      VCPKG_LIBRARIES.each do |label, import_library, dll_name|
+        found = find_file({import_library}, libraries)
+        detail = found || "not in CRYSTAL_LIBRARY_PATH"
+        ok = !found.nil?
+        if found && dll_name
+          shared = find_matching(/\A#{Regex.escape(dll_name)}(-\d+)?\.dll\z/i, libraries)
+          ok = !shared.nil?
+          detail = shared ? "#{found} (#{File.basename(shared)})" : "#{found}, but no #{dll_name}.dll on PATH"
+        end
+        results << Check.new("#{label} (#{import_library})", ok, detail, false,
+          "Text, UI and the editor need it: #{VCPKG_INSTALL}, then add <vcpkg>\\installed\\x64-windows\\lib to CRYSTAL_LIBRARY_PATH " \
+          "and <vcpkg>\\installed\\x64-windows\\bin to PATH")
+      end
       sdl = find_file({"SDL3.lib"}, libraries)
       results << Check.new("SDL3 (SDL3.lib)", !sdl.nil?, sdl || "not in CRYSTAL_LIBRARY_PATH", false,
         "For garnet-platform-glfw/sdl_gamepads: add SDL3-devel-<version>-VC.zip's lib\\x64 folder to CRYSTAL_LIBRARY_PATH")
@@ -204,6 +235,15 @@ module Garnet::CLI
       versions.max_by? { |name| name.split('.').map { |part| part.to_i? || 0 } }.try { |name| "#{name} at #{root}" }
     end
 
+    # The first file in *dirs* whose name matches *pattern*.
+    def self.find_matching(pattern : Regex, dirs : Array(String)) : String?
+      dirs.each do |dir|
+        next unless Dir.exists?(dir)
+        Dir.each_child(dir) { |name| return File.join(dir, name) if pattern.matches?(name) }
+      end
+      nil
+    end
+
     # The first of *names* in the first of *dirs* that holds one.
     def self.find_file(names : Enumerable(String), dirs : Array(String)) : String?
       dirs.each do |dir|
@@ -217,10 +257,7 @@ module Garnet::CLI
 
     # The Visual Studio installation with the x64 C++ tools, from vswhere.
     private def msvc_installation : String?
-      installer = File.join(ENV["ProgramFiles(x86)"]? || "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe")
-      output = version(installer, ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                                   "-property", "installationPath"])
-      output.try(&.strip).presence
+      Host.visual_studio
     end
 
     # `CRYSTAL_LIBRARY_PATH` (as the compiler sees it), then `PATH`.

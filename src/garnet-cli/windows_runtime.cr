@@ -1,4 +1,5 @@
 require "file_utils"
+require "./host"
 
 module Garnet::CLI
   # Ships the DLLs a Windows executable needs beside it.
@@ -34,10 +35,20 @@ module Garnet::CLI
       Image.new(io).imports
     end
 
+    # The Visual C++ runtime DLLs. They sit in `System32` only where the
+    # Visual C++ Redistributable is installed, so `.deploy` copies them
+    # beside the executable (Microsoft's app-local deployment) instead of
+    # treating them as part of Windows. The Universal CRT
+    # (`api-ms-win-crt-*`, `ucrtbase.dll`) ships with Windows 10 and later.
+    VC_RUNTIME = /\A(?:vcruntime140(?:_1|_threads)?|msvcp140(?:_1|_2|_atomic_wait|_codecvt_ids)?|concrt140|vccorlib140|vcomp140)\.dll\z/i
+
     # Copies every DLL that *executable* needs and that is neither beside it
     # nor part of Windows from the first of *search* that holds it.
     # *system_dirs* hold the DLLs Windows provides (normally `System32`).
-    def self.deploy(executable : String, search : Array(String), system_dirs : Array(String)) : Deployment
+    # Visual C++ runtime DLLs (`VC_RUNTIME`) come from *redist* first (see
+    # `.redist_dirs`), then *search*.
+    def self.deploy(executable : String, search : Array(String), system_dirs : Array(String),
+                    redist : Array(String) = [] of String) : Deployment
       directory = File.dirname(executable)
       copied = [] of String
       missing = [] of String
@@ -46,11 +57,13 @@ module Garnet::CLI
       while file = pending.shift?
         imports(file).each do |name|
           next unless seen.add?(name.downcase)
-          next if system?(name, system_dirs)
+          vc_runtime = vc_runtime?(name)
+          next if !vc_runtime && system?(name, system_dirs)
           local = File.join(directory, name)
+          dirs = vc_runtime ? redist + search : search
           if File.file?(local)
             pending << local
-          elsif source = search.map { |dir| File.join(dir, name) }.find { |candidate| File.file?(candidate) }
+          elsif source = dirs.map { |dir| File.join(dir, name) }.find { |candidate| File.file?(candidate) }
             File.copy(source, local)
             copied << local
             pending << local
@@ -60,6 +73,29 @@ module Garnet::CLI
         end
       end
       Deployment.new(copied, missing)
+    end
+
+    # Whether *name* is a Visual C++ runtime DLL (`VC_RUNTIME`).
+    def self.vc_runtime?(name : String) : Bool
+      VC_RUNTIME.matches?(name)
+    end
+
+    # The folders holding the x64 Visual C++ runtime DLLs to redistribute:
+    # `<VCToolsRedistDir>\x64\Microsoft.VC*.CRT` (set in a Developer
+    # prompt), then the newest `VC\Redist\MSVC\<version>` of the Visual
+    # Studio installation *visual_studio*.
+    def self.redist_dirs(redist_env : String?, visual_studio : String?) : Array(String)
+      roots = [] of String
+      redist_env.presence.try { |dir| roots << dir }
+      if install = visual_studio
+        versions = Host.glob(File.join(install, "VC", "Redist", "MSVC", "*")).select { |dir| Dir.exists?(File.join(dir, "x64")) }
+        versions.max_by? { |dir| version_key(File.basename(dir)) }.try { |dir| roots << dir }
+      end
+      roots.flat_map { |root| Host.glob(File.join(root, "x64", "Microsoft.VC*.CRT")).sort!.reverse! }.uniq!
+    end
+
+    private def self.version_key(name : String) : Array(Int32)
+      name.split('.').map { |part| part.to_i? || -1 }
     end
 
     # Whether Windows provides *name*: an API set (`api-ms-win-*`,

@@ -315,7 +315,8 @@ module Garnet::CLI
       compiler = Process.find_executable("crystal").try { |path| File.dirname(path) }
       search = WindowsRuntime.search_dirs(library_path, compiler, ENV["PATH"]? || "")
       windows = ENV["SystemRoot"]? || "C:\\Windows"
-      deployment = WindowsRuntime.deploy(executable, search, [File.join(windows, "System32"), windows])
+      redist = WindowsRuntime.redist_dirs(ENV["VCToolsRedistDir"]?, Host.visual_studio)
+      deployment = WindowsRuntime.deploy(executable, search, [File.join(windows, "System32"), windows], redist)
       deployment.copied.each { |path| context.output.puts "garnet: copied #{File.basename(path)} beside #{File.basename(executable)}" }
       unless deployment.missing.empty?
         context.output.puts "garnet: warning: #{File.basename(executable)} needs #{deployment.missing.join(", ")}, found in no " \

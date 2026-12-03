@@ -145,20 +145,36 @@ Setup:
    `CRYSTAL_LIBRARY_PATH`. Entries are `;`-separated, so start from the
    compiler's default, for example in Git Bash:
    `export CRYSTAL_LIBRARY_PATH="$(crystal env CRYSTAL_LIBRARY_PATH);C:\glfw-3.4.bin.WIN64\lib-vc2022"`.
-4. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
+4. Install the text and editor libraries with [vcpkg](https://vcpkg.io):
+   `vcpkg install "harfbuzz[core]" fribidi libunibreak tree-sitter --triplet x64-windows`.
+   Add `<vcpkg>\installed\x64-windows\lib` to `CRYSTAL_LIBRARY_PATH` and
+   `<vcpkg>\installed\x64-windows\bin` to `PATH`.
+5. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
    `garnet-platform-glfw/sdl_gamepads`, and the LunarG Vulkan SDK for Vulkan
    targets.
-5. Run `garnet doctor`. On Windows it checks `make` and `cmake`, MSVC's
-   `cl.exe` and `link.exe` (found with `vswhere`), the Windows SDK, GLFW's `glfw3dll.lib` and
-   `glfw3.dll`, and optionally SDL3 and the Vulkan SDK (`garnet doctor vulkan`).
+6. Run `garnet doctor`. On Windows it checks:
+   - `make` and `cmake`;
+   - MSVC's `cl.exe` and `link.exe` (found with `vswhere`);
+   - the Windows SDK and the Visual C++ redistributable DLLs;
+   - GLFW's `glfw3dll.lib` and `glfw3.dll`;
+   - the vcpkg libraries (HarfBuzz, FriBidi, libunibreak and tree-sitter);
+   - optionally SDL3 and the Vulkan SDK (`garnet doctor vulkan`).
 
 After linking, the build copies the DLLs the executable imports beside it.
 Crystal already copies those named by `@[Link(dll: ...)]` (Boehm GC, iconv,
 `glfw3.dll`); `garnet build` then reads the `.exe`'s PE import tables and
 copies any other DLL that Windows does not provide from
 `CRYSTAL_LIBRARY_PATH`, the compiler's directory or `PATH`, and warns about
-any it cannot find. The folder can then be zipped and run on another
-machine that has the Visual C++ runtime.
+any it cannot find. It also copies the Visual C++ runtime DLLs
+(`vcruntime140.dll`, `msvcp140.dll`, …) from Visual Studio's redistributable
+folder (`VCToolsRedistDir`, or `VC\Redist\MSVC\<version>`). Microsoft
+supports this app-local copy, so the folder can be zipped and run on another
+Windows 10 or 11 machine without installing the Visual C++ Redistributable.
+
+A project's `dependencies` name shards without a source. Garnet's own shards
+(`garnet-<name>`, and bindings such as `harfbuzz` or `lib_stb_image`) that
+are not in the checkout or on `GARNET_SHARD_PATH` are fetched from their
+`garnet-engine` repository on GitHub into `.garnet/deps`.
 
 `CRYSTAL_PATH`, `GARNET_SHARD_PATH` and the output of `garnet env --plain`
 use `;` separators on Windows. `shards install` runs a shard's
