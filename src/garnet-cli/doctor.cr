@@ -124,6 +124,14 @@ module Garnet::CLI
       results << Check.new("link.exe", !link.nil?, link || "not found", true, "Add the \"MSVC x64/x86 build tools\" component")
       sdk = windows_sdk(env)
       results << Check.new("Windows SDK", !sdk.nil?, sdk || "not found", true, "Add a Windows 10 or 11 SDK component in the Visual Studio Installer")
+      results.concat(windows_library_checks(libraries))
+      results.concat(windows_vulkan_checks(env)) if vulkan
+      results
+    end
+
+    # GLFW's import library and DLL, and optionally SDL3's, in *libraries*.
+    private def self.windows_library_checks(libraries : Array(String)) : Array(Check)
+      results = [] of Check
       glfw = find_file({"glfw3dll.lib", "glfw3.lib"}, libraries)
       results << Check.new("GLFW (glfw3dll.lib)", !glfw.nil?, glfw || "not in CRYSTAL_LIBRARY_PATH", true,
         "Download glfw-3.4.bin.WIN64.zip from https://github.com/glfw/glfw/releases and add its lib-vc2022 folder to CRYSTAL_LIBRARY_PATH")
@@ -133,15 +141,19 @@ module Garnet::CLI
       sdl = find_file({"SDL3.lib"}, libraries)
       results << Check.new("SDL3 (SDL3.lib)", !sdl.nil?, sdl || "not in CRYSTAL_LIBRARY_PATH", false,
         "For garnet-platform-glfw/sdl_gamepads: add SDL3-devel-<version>-VC.zip's lib\\x64 folder to CRYSTAL_LIBRARY_PATH")
-      if vulkan
-        vulkan_sdk = env["VULKAN_SDK"]?
-        loader = vulkan_sdk.try { |dir| File.join(dir, "Lib", "vulkan-1.lib") }
-        results << Check.new("Vulkan SDK", !loader.nil? && File.file?(loader), loader || "VULKAN_SDK unset", false,
-          "Install the LunarG Vulkan SDK (it sets VULKAN_SDK), for Vulkan targets")
-        validator = vulkan_sdk.try { |dir| File.join(dir, "Bin", "glslangValidator.exe") }
-        results << Check.new("glslangValidator", !validator.nil? && File.file?(validator), validator || "VULKAN_SDK unset", false,
-          "Compiles renderer-vulkan shaders; part of the Vulkan SDK")
-      end
+      results
+    end
+
+    # The Vulkan SDK's loader library and shader compiler under `VULKAN_SDK`.
+    private def self.windows_vulkan_checks(env) : Array(Check)
+      results = [] of Check
+      vulkan_sdk = env["VULKAN_SDK"]?
+      loader = vulkan_sdk.try { |dir| File.join(dir, "Lib", "vulkan-1.lib") }
+      results << Check.new("Vulkan SDK", !loader.nil? && File.file?(loader), loader || "VULKAN_SDK unset", false,
+        "Install the LunarG Vulkan SDK (it sets VULKAN_SDK), for Vulkan targets")
+      validator = vulkan_sdk.try { |dir| File.join(dir, "Bin", "glslangValidator.exe") }
+      results << Check.new("glslangValidator", !validator.nil? && File.file?(validator), validator || "VULKAN_SDK unset", false,
+        "Compiles renderer-vulkan shaders; part of the Vulkan SDK")
       results
     end
 
