@@ -151,7 +151,8 @@ Setup:
    `<vcpkg>\installed\x64-windows\bin` to `PATH`.
 5. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
    `garnet-platform-glfw/sdl_gamepads`, and the LunarG Vulkan SDK for Vulkan
-   targets.
+   targets. Direct3D 12 targets (`"backend": "d3d12"`) use Windows' built-in
+   D3D12, DXGI and D3DCompiler libraries with no extra SDK.
 6. Run `garnet doctor`. On Windows it checks:
    - `make` and `cmake`;
    - MSVC's `cl.exe` and `link.exe` (found with `vswhere`);
