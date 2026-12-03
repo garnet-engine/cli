@@ -94,6 +94,69 @@ describe Garnet::CLI::Android do
     arguments.each_cons(2).any? { |pair| pair == ["-u", "ANativeActivity_onCreate"] }.should be_true
   end
 
+  it "names the NDK and build tools as each host ships them" do
+    bin = File.join(Garnet::CLI::Android.llvm("/ndk"), "bin")
+    Garnet::CLI::Android.clang("/ndk", windows: false).should eq File.join(bin, "clang")
+    Garnet::CLI::Android.clang("/ndk", windows: true).should eq File.join(bin, "clang.exe")
+    Garnet::CLI::Android.nm("/ndk", windows: false).should eq File.join(bin, "llvm-nm")
+    Garnet::CLI::Android.nm("/ndk", windows: true).should eq File.join(bin, "llvm-nm.exe")
+    Garnet::CLI::Android.build_tool_files("/bt", windows: false).should eq({
+      "aapt2" => File.join("/bt", "aapt2"), "zipalign" => File.join("/bt", "zipalign"), "apksigner" => File.join("/bt", "apksigner"),
+    })
+    Garnet::CLI::Android.build_tool_files("/bt", windows: true).should eq({
+      "aapt2" => File.join("/bt", "aapt2.exe"), "zipalign" => File.join("/bt", "zipalign.exe"), "apksigner" => File.join("/bt", "lib", "apksigner.jar"),
+    })
+  end
+
+  it "runs apksigner's jar on Java where its launcher is a batch file" do
+    env = {} of String => String
+    Garnet::CLI::Android.build_tool_command("/bt", "apksigner", env, windows: false).should eq({File.join("/bt", "apksigner"), [] of String})
+    Garnet::CLI::Android.build_tool_command("/bt", "aapt2", env, windows: true).should eq({File.join("/bt", "aapt2.exe"), [] of String})
+    Garnet::CLI::Android.build_tool_command("/bt", "apksigner", env, windows: true).should eq(
+      {"java", ["-Xmx1024M", "-Xss1m", "-jar", File.join("/bt", "lib", "apksigner.jar")]})
+    with_tree({"jdk/bin/java" => "", "jdk/bin/keytool.exe" => ""}) do |root|
+      home = {"JAVA_HOME" => File.join(root, "jdk")}
+      Garnet::CLI::Android.jdk_tool("java", home, windows: false).should eq File.join(root, "jdk", "bin", "java")
+      Garnet::CLI::Android.jdk_tool("keytool", home, windows: true).should eq File.join(root, "jdk", "bin", "keytool.exe")
+      Garnet::CLI::Android.jdk_tool("keytool", home, windows: false).should eq "keytool"
+    end
+  end
+
+  it "selects Ninja for NDK CMake builds on Windows hosts" do
+    Garnet::CLI::Android.cmake_generator(nil, windows: false).should be_empty
+    Garnet::CLI::Android.cmake_generator("C:\\sdk\\ninja.exe", windows: true).should eq ["-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=C:\\sdk\\ninja.exe"]
+    expect_raises(Garnet::CLI::Error, /Ninja/) { Garnet::CLI::Android.cmake_generator(nil, windows: true) }
+    Garnet::CLI::Android.gc_arguments("/src/bdwgc", "/b/gc", "/ndk", 30, ["-G", "Ninja"]).first(4).should eq ["-G", "Ninja", "-S", "/src/bdwgc"]
+    Garnet::CLI::Android.pcre2_arguments("/src/pcre2", "/b/pcre2", "/ndk", 30, ["-G", "Ninja"]).first(2).should eq ["-G", "Ninja"]
+  end
+
+  it "finds Ninja in the SDK's cmake packages" do
+    name = {{ flag?(:win32) ? "ninja.exe" : "ninja" }}
+    with_tree({"sdk/cmake/3.22.1/bin/#{name}" => "", "sdk/cmake/3.31.6/bin/#{name}" => ""}) do |root|
+      found = Garnet::CLI::Android.ninja(File.join(root, "sdk"))
+      (found == Process.find_executable("ninja") || found == File.join(root, "sdk", "cmake", "3.31.6", "bin", name)).should be_true
+    end
+  end
+
+  it "builds OpenSSL in MSYS2's bash on Windows hosts" do
+    Garnet::CLI::Android.msys_path("C:\\Android\\ndk\\27.2").should eq "/c/Android/ndk/27.2"
+    Garnet::CLI::Android.msys_path("D:/a/b").should eq "/d/a/b"
+    Garnet::CLI::Android.msys_path("/already/posix").should eq "/already/posix"
+    script = Garnet::CLI::Android.openssl_msys2_script("D:\\state\\openssl", "D:\\build\\shims", 30, 4)
+    script.should eq %(export PATH="/d/build/shims:$PATH" && perl '/d/state/openssl/Configure' 'android-arm64' '-D__ANDROID_API__=30' ) +
+                     %('no-shared' 'no-tests' 'no-ui-console' 'no-engine' && make -j4 build_libs)
+    Garnet::CLI::Android.openssl_compiler_shim(30).should eq(
+      {"aarch64-linux-android30-clang", %(#!/bin/sh\nexec clang --target=aarch64-linux-android30 "$@"\n)})
+    environment = Garnet::CLI::Android.openssl_msys2_environment("C:\\msys64", "C:\\ndk", "C:\\Windows")
+    environment["ANDROID_NDK_ROOT"].should eq "/c/ndk"
+    environment["PATH"].should eq "#{File.join("C:\\msys64", "usr", "bin")};#{File.join(Garnet::CLI::Android.llvm("C:\\ndk"), "bin")};C:\\Windows"
+    environment["MSYSTEM"].should eq "MSYS"
+    with_tree({"msys/usr/bin/bash.exe" => ""}) do |root|
+      Garnet::CLI::Android.msys2({"GARNET_MSYS2" => File.join(root, "msys")}).should eq File.join(root, "msys")
+      Garnet::CLI::Android.msys2({"GARNET_MSYS2" => root}).should be_nil
+    end
+  end
+
   it "chooses static libraries from the object's undefined symbols" do
     Garnet::CLI::Android.libraries(["GC_malloc", "eglSwapBuffers"]).should be_empty
     Garnet::CLI::Android.libraries(["pcre2_compile_8", "EVP_DigestInit_ex"]).should eq ["pcre2", "crypto"]
@@ -190,8 +253,11 @@ end
 describe "Garnet::CLI::Doctor.android_checks" do
   it "passes with a complete SDK and NDK" do
     clang = Path[Garnet::CLI::Android.clang("ndk")].relative_to("ndk").to_posix.to_s
-    with_tree({"sdk/build-tools/35.0.0/aapt2" => "", "sdk/build-tools/35.0.0/zipalign" => "", "sdk/build-tools/35.0.0/apksigner" => "",
-               "sdk/platforms/android-35/android.jar" => "", "ndk/#{clang}" => "", "ndk/source.properties" => "Pkg.Revision = 27.2.12479018\n"}) do |root|
+    tree = {"sdk/platforms/android-35/android.jar" => "", "ndk/#{clang}" => "", "ndk/source.properties" => "Pkg.Revision = 27.2.12479018\n"}
+    Garnet::CLI::Android.build_tool_files("tools").each_value do |path|
+      tree["sdk/build-tools/35.0.0/#{Path[path].relative_to("tools").to_posix}"] = ""
+    end
+    with_tree(tree) do |root|
       checks = Garnet::CLI::Doctor.android_checks({"ANDROID_HOME" => File.join(root, "sdk"), "ANDROID_NDK_HOME" => File.join(root, "ndk")})
       checks.map(&.name).should eq ["Android SDK", "Android NDK", "Android build-tools", "Android platform"]
       checks.all?(&.ok).should be_true
@@ -200,11 +266,25 @@ describe "Garnet::CLI::Doctor.android_checks" do
   end
 
   it "reports what is missing" do
-    with_tree({"sdk/build-tools/35.0.0/aapt2" => ""}) do |root|
+    aapt2 = Path[Garnet::CLI::Android.build_tool_files("tools")["aapt2"]].relative_to("tools").to_posix
+    with_tree({"sdk/build-tools/35.0.0/#{aapt2}" => ""}) do |root|
       checks = Garnet::CLI::Doctor.android_checks({"ANDROID_HOME" => File.join(root, "sdk")})
       checks.map(&.ok).should eq [true, false, false, false]
       checks[2].detail.should end_with "lacks zipalign, apksigner"
       checks.none?(&.required).should be_true
+    end
+  end
+end
+
+describe "Garnet::CLI::Doctor.android_windows_checks" do
+  it "checks MSYS2 for perl and make" do
+    with_tree({"msys/usr/bin/bash.exe" => "", "msys/usr/bin/perl.exe" => ""}) do |root|
+      msys2 = Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "msys")}).find!(&.name.starts_with?("MSYS2"))
+      msys2.ok.should be_false
+      msys2.detail.should eq "#{File.join(root, "msys")} lacks make"
+      File.write(File.join(root, "msys", "usr", "bin", "make.exe"), "")
+      Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "msys")}).find!(&.name.starts_with?("MSYS2")).ok.should be_true
+      Garnet::CLI::Doctor.android_windows_checks({"GARNET_MSYS2" => File.join(root, "none")}).find!(&.name.starts_with?("MSYS2")).detail.should eq "not found"
     end
   end
 end

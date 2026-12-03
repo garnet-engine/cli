@@ -29,15 +29,20 @@ module Garnet::CLI
       results << tool("shards", ["--version"], true, "Installed with Crystal")
       results << tool("git", ["--version"], true, "Needed to fetch remote shard dependencies")
       {% if flag?(:win32) %}
-        # MSVC builds the natives Garnet needs on Windows; make-based
-        # postinstalls need MSYS2 or Git for Windows' make.
-        results << tool("make", ["--version"], false, "Builds clipper, Spine and stb_image natives (MSYS2: pacman -S make)")
-        results << tool("cmake", ["--version"], false, "Builds audio, physics and Effekseer natives (part of the Visual Studio C++ tools)")
+        # MSVC compiles every native on Windows; GNU make drives the
+        # make-based postinstalls and CMake the `cmake -P` ones.
+        results << tool("make", ["--version"], true, "Builds stb_image, clipper, Spine and other make-based natives with MSVC: " \
+                                                     "choco install make, or MSYS2's make (pacman -S make) on PATH")
+        results << tool("cmake", ["--version"], true, "Builds audio, physics and Effekseer natives; ships with the Visual Studio C++ tools " \
+                                                      "(\"C++ CMake tools for Windows\"): run from a Developer prompt, or add it to PATH")
+        results << tool("cargo", ["--version"], false, "Builds the physics3d native library: install rustup (https://rustup.rs) with the " \
+                                                       "x86_64-pc-windows-msvc toolchain, and run cargo from cmd or PowerShell, not Git Bash, " \
+                                                       "whose /usr/bin/link.exe shadows MSVC's linker")
       {% else %}
         results << tool("make", ["--version"], true, "Builds clipper, Yoga, Spine and stb_image natives")
         results << tool("cmake", ["--version"], true, "Builds audio, physics and Effekseer natives (brew install cmake)")
+        results << tool("cargo", ["--version"], false, "Builds the physics3d native library (https://rustup.rs)")
       {% end %}
-      results << tool("cargo", ["--version"], false, "Builds the physics3d native library (https://rustup.rs)")
       {% if flag?(:win32) %}
         results.concat(Doctor.windows_checks(ENV, msvc_installation, library_dirs, vulkan: wants?("vulkan"))) if desktop?
       {% else %}
@@ -78,9 +83,30 @@ module Garnet::CLI
     # The Android toolchain, plus the host tools Android builds run.
     private def android_tools(results : Array(Check)) : Nil
       results.concat(Doctor.android_checks)
-      results << tool("perl", ["-e", "print qq(perl $^V)"], false, "Configures OpenSSL for Android builds")
+      {% if flag?(:win32) %}
+        results.concat(Doctor.android_windows_checks(ENV))
+      {% else %}
+        results << tool("perl", ["-e", "print qq(perl $^V)"], false, "Configures OpenSSL for Android builds")
+      {% end %}
       results << tool("java", ["-version"], false, "Runs keytool and apksigner for Android builds (brew install openjdk@21, or set JAVA_HOME)")
       results << tool("adb", ["version"], false, "Installs APKs on devices and emulators; part of the SDK platform-tools")
+    end
+
+    # The host tools Android builds need on Windows: Ninja for the NDK CMake
+    # builds (Boehm GC, PCRE2), and MSYS2 with perl and make for OpenSSL.
+    def self.android_windows_checks(env) : Array(Check)
+      results = [] of Check
+      ninja = Android.ninja(Android.sdk(env), windows: true)
+      results << Check.new("ninja", !ninja.nil?, ninja || "not found", false,
+        "Generates the NDK builds of Boehm GC and PCRE2: put ninja.exe on PATH (it ships with the Visual Studio C++ CMake tools), " \
+        "or sdkmanager \"cmake;3.31.6\"")
+      msys2 = Android.msys2(env)
+      missing = msys2 ? {"perl", "make"}.reject { |name| File.file?(File.join(msys2, "usr", "bin", "#{name}.exe")) } : [] of String
+      detail = msys2.nil? ? "not found" : (missing.empty? ? msys2 : "#{msys2} lacks #{missing.join(", ")}")
+      results << Check.new("MSYS2 (perl, make)", !msys2.nil? && missing.empty?, detail, false,
+        "Builds OpenSSL for Android games that use it: install MSYS2 (https://www.msys2.org) and run `pacman -S make perl`; " \
+        "set GARNET_MSYS2 if it is not in C:\\msys64")
+      results
     end
 
     # The Android SDK and NDK pieces `garnet build` uses for `android`
@@ -95,7 +121,7 @@ module Garnet::CLI
       results << Check.new("Android NDK", !clang.nil? && File.exists?(clang), ndk.try { |dir| ndk_version(dir) } || "not found", false,
         "Install the NDK (sdkmanager \"ndk;27.2.12479018\" or brew install --cask android-ndk) and export ANDROID_NDK_HOME")
       tools = sdk.try { |dir| Android.build_tools(dir) }
-      missing = tools ? {"aapt2", "zipalign", "apksigner"}.reject { |name| File.exists?(File.join(tools, name)) } : [] of String
+      missing = tools ? Android.build_tool_files(tools).reject { |_, path| File.exists?(path) }.keys : [] of String
       results << Check.new("Android build-tools", !tools.nil? && missing.empty?,
         tools ? (missing.empty? ? tools : "#{tools} lacks #{missing.join(", ")}") : "not found", false,
         "sdkmanager \"build-tools;35.0.0\"")

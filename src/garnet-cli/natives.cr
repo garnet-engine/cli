@@ -33,26 +33,29 @@ module Garnet::CLI
     end
 
     # The directory a postinstall command builds from: the argument of
-    # `make -C`, `cmake -S`, a leading `cd`, or the directory of cargo's
-    # `--manifest-path`. Otherwise the shard directory.
+    # `make -C`, `cmake -S`, a leading `cd`, or the directory of cmake's
+    # `-P` script or cargo's `--manifest-path`. Otherwise the shard directory.
     def self.input_dir(command : String, shard_dir : String) : String
       words = command.split(/\s+/).reject(&.empty?)
-      relative = nil
-      words.each_with_index do |word, index|
-        following = words[index + 1]?
-        case word
-        when "-C", "-S"
-          relative = following
-        when "--manifest-path"
-          relative = following.try { |path| File.dirname(path) }
-        when "cd"
-          relative = following if index == 0
-        else
-          relative = File.dirname(word.lchop("--manifest-path=")) if word.starts_with?("--manifest-path=")
-        end
-        break if relative
-      end
+      relative = words.each_index.compact_map { |index| input_argument(words, index) }.first?
       File.expand_path(relative || ".", shard_dir)
+    end
+
+    # The input directory named by the word at *index* of *words*, if any.
+    private def self.input_argument(words : Array(String), index : Int32) : String?
+      word, following = words[index], words[index + 1]?
+      case word
+      when "-C", "-S"
+        following
+      when "-P"
+        following.try { |script| File.dirname(script) } if words[0, index].includes?("cmake")
+      when "--manifest-path"
+        following.try { |path| File.dirname(path) }
+      when "cd"
+        following if index == 0
+      else
+        File.dirname(word.lchop("--manifest-path=")) if word.starts_with?("--manifest-path=")
+      end
     end
 
     # A digest of every file's relative path, size and modification time
