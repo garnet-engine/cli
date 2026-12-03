@@ -47,6 +47,7 @@ jobs:
 
       - name: Build the CLI and run doctor
         run: |
+          mkdir -p bin
           crystal build src/main.cr -o bin/garnet.exe
           ./bin/garnet.exe version
           ./bin/garnet.exe doctor || true
