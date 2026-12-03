@@ -15,7 +15,7 @@ describe Garnet::CLI::ToolBuilder do
   it "builds a shard's target once and rebuilds when its sources change" do
     tool_workspace(%(puts "first"\nexit 4\n)) do |root, tools, log|
       executable = tools.executable("tooly", "tooly-run")
-      executable.should eq(File.join(root, ".garnet", "tools", "tooly", "tooly-run"))
+      executable.should eq(Garnet::CLI::Host.executable(File.join(root, ".garnet", "tools", "tooly", "tooly-run")))
       io = IO::Memory.new
       Process.run(executable, output: io).exit_code.should eq(4)
       io.to_s.should eq("first\n")

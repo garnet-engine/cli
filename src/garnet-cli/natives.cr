@@ -1,6 +1,7 @@
 require "digest/sha256"
 require "file_utils"
 require "./manifest"
+require "./host"
 
 module Garnet::CLI
   # One shard's native build: its shard.yml `scripts.postinstall`, run in
@@ -98,16 +99,25 @@ module Garnet::CLI
     end
 
     # Runs each stale step and records its stamp. Returns the steps that ran.
-    def build(steps : Enumerable(NativeStep)) : Array(NativeStep)
+    #
+    # With *required*, a failing step for a shard not in it only warns: the
+    # build does not link that shard's native library (see
+    # `Requires.reachable_shards`), so a toolchain missing for it (such as
+    # `make` on Windows) does not stop the build.
+    def build(steps : Enumerable(NativeStep), required : Set(String)? = nil) : Array(NativeStep)
       ran = [] of NativeStep
       steps.each do |step|
         next unless stale?(step)
         @output.puts "garnet: building native library for #{step.shard}: #{step.command}"
         environment = {} of String => String
         environment["MAKEFLAGS"] = "-j#{::System.cpu_count}" unless ENV.has_key?("MAKEFLAGS")
-        status = Process.run("/bin/sh", ["-c", step.command], chdir: step.dir, env: environment,
-          output: @output, error: @output)
-        raise Error.new("Native build for #{step.shard} failed: #{step.command} (in #{step.dir})") unless status.success?
+        status = Host.shell(step.command, chdir: step.dir, env: environment, output: @output, error: @output)
+        unless status.success?
+          message = "Native build for #{step.shard} failed: #{step.command} (in #{step.dir})"
+          raise Error.new(message) if required.nil? || required.includes?(step.shard)
+          @output.puts "garnet: warning: #{message}; continuing, since this build requires nothing from #{step.shard}"
+          next
+        end
         FileUtils.mkdir_p(@stamps)
         File.write(stamp_path(step), signature(step))
         ran << step

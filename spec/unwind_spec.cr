@@ -28,7 +28,7 @@ describe Garnet::CLI::Unwind do
       "cpp/native/build/CMakeFiles/x.a"                    => "",
     }) do |root|
       shards = {"rusty", "plain", "cpp"}.map { |name| Garnet::CLI::ShardManifest.load(File.join(root, name)) }
-      Unwind.archives(shards).map { |path| Path[path].relative_to(root).to_s }.sort.should eq(
+      Unwind.archives(shards).map { |path| Path[path].relative_to(root).to_posix.to_s }.sort.should eq(
         ["cpp/native/libcpp.a", "rusty/native/target/release/librusty.a"])
     end
   end

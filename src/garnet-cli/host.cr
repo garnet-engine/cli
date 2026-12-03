@@ -1,0 +1,63 @@
+module Garnet::CLI
+  # Conventions of the host operating system the CLI runs on.
+  module Host
+    # Separates the entries of `CRYSTAL_PATH`, `GARNET_SHARD_PATH` and
+    # `PATH`: `;` on Windows, where `:` follows drive letters, `:` elsewhere.
+    PATH_SEPARATOR = Process::PATH_DELIMITER
+
+    # The file name of an executable: *path* with `.exe` on Windows, where
+    # `crystal build -o name` writes `name.exe`, else *path* unchanged.
+    def self.executable(path : String) : String
+      {% if flag?(:win32) %}
+        path.downcase.ends_with?(".exe") ? path : "#{path}.exe"
+      {% else %}
+        path
+      {% end %}
+    end
+
+    # The entries of a `PATH`-style *value*, without empty ones.
+    def self.split_path(value : String) : Array(String)
+      value.split(PATH_SEPARATOR).reject(&.empty?)
+    end
+
+    # `Dir.glob` for a native *pattern*. Windows paths use `\`, which
+    # `Dir.glob` reads as an escape, so the pattern is globbed in its `/`
+    # form and the matches are returned in native form.
+    def self.glob(pattern : String) : Array(String)
+      {% if flag?(:win32) %}
+        Dir.glob(Path[pattern].to_posix.to_s).map { |match| Path[match].normalize.to_s }
+      {% else %}
+        Dir.glob(pattern)
+      {% end %}
+    end
+
+    # Whether *path* is *dir* or lies inside it. Both are expanded first,
+    # and compared by component (ignoring case on Windows).
+    def self.inside?(path : String, dir : String) : Bool
+      path_parts = components(path)
+      dir_parts = components(dir)
+      path_parts.size >= dir_parts.size && path_parts[0, dir_parts.size] == dir_parts
+    end
+
+    private def self.components(path : String) : Array(String)
+      parts = Path[File.expand_path(path)].normalize.parts
+      {% if flag?(:win32) %}
+        parts.map(&.downcase)
+      {% else %}
+        parts
+      {% end %}
+    end
+
+    # Runs *command* through the host shell: `cmd.exe` on Windows (as
+    # `shards` runs postinstall scripts there), `/bin/sh` elsewhere.
+    def self.shell(command : String, chdir : String, env : Hash(String, String)? = nil,
+                   output : IO | Process::Redirect = Process::Redirect::Inherit,
+                   error : IO | Process::Redirect = Process::Redirect::Inherit) : Process::Status
+      {% if flag?(:win32) %}
+        Process.run("cmd.exe", ["/d", "/s", "/c", command], chdir: chdir, env: env, output: output, error: error)
+      {% else %}
+        Process.run("/bin/sh", ["-c", command], chdir: chdir, env: env, output: output, error: error)
+      {% end %}
+    end
+  end
+end

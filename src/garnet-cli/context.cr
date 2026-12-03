@@ -64,9 +64,10 @@ module Garnet::CLI
       CrystalPath.compute(base_path, graph.shards)
     end
 
-    # Builds stale native libraries for *graph*.
-    def build_natives(graph : DependencyGraph, force = false) : Array(NativeStep)
-      NativeBuilder.new(File.join(state_dir, "natives"), output, force).build(NativeBuilder.plan(graph.shards))
+    # Builds stale native libraries for *graph*. With *required*, failures
+    # of other shards' native builds only warn (see `NativeBuilder#build`).
+    def build_natives(graph : DependencyGraph, force = false, required : Set(String)? = nil) : Array(NativeStep)
+      NativeBuilder.new(File.join(state_dir, "natives"), output, force).build(NativeBuilder.plan(graph.shards), required)
     end
 
     # Ensures the workspace state directory exists and is ignored by git.

@@ -33,7 +33,7 @@ module Garnet::CLI
 
     # Indexes the checkout containing this tool, plus `GARNET_SHARD_PATH`.
     def self.open(root : String) : Workspace
-      new(root, ENV["GARNET_SHARD_PATH"]?.try(&.split(':').reject(&.empty?)) || [] of String)
+      new(root, ENV["GARNET_SHARD_PATH"]?.try { |value| Host.split_path(value) } || [] of String)
     end
 
     # Walks up from *start* to the first directory containing `cli/shard.yml`.

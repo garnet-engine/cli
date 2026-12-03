@@ -25,3 +25,29 @@ jobs:
 
       - name: Run specs
         run: CRYSTAL_PATH="src:$(crystal env CRYSTAL_PATH)" crystal spec
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: crystal-lang/install-crystal@v1
+        with:
+          crystal: 1.19.1
+
+      - name: Install shards
+        run: shards install
+
+      - name: Run specs
+        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal spec
+
+      - name: Build the CLI and run doctor
+        run: |
+          mkdir -p bin
+          crystal build src/main.cr -o bin/garnet.exe
+          ./bin/garnet.exe version
+          ./bin/garnet.exe doctor || true

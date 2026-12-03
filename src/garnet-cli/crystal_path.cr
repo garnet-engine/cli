@@ -1,4 +1,5 @@
 require "./manifest"
+require "./host"
 
 module Garnet::CLI
   # Builds CRYSTAL_PATH from a dependency graph instead of a hand-kept list.
@@ -16,19 +17,20 @@ module Garnet::CLI
     end
 
     # *base* followed by the `src` directory of each shard, in the given
-    # order, without duplicates. Shards without `src` are skipped.
+    # order, without duplicates. Shards without `src` are skipped. Entries
+    # are separated by `Host::PATH_SEPARATOR`.
     def self.compute(base : String, shards : Enumerable(ShardManifest)) : String
-      entries = base.split(':').reject(&.empty?)
+      entries = Host.split_path(base)
       shards.each do |shard|
         next unless src = shard.src_dir
         entries << src unless entries.includes?(src)
       end
-      entries.join(':')
+      entries.join(Host::PATH_SEPARATOR)
     end
 
     # The stdlib directories from a CRYSTAL_PATH value: its absolute entries.
     def self.stdlib_dirs(base : String) : Array(String)
-      base.split(':').select { |entry| entry.starts_with?('/') && Dir.exists?(entry) }
+      Host.split_path(base).select { |entry| Path[entry].absolute? && Dir.exists?(entry) }
     end
   end
 end

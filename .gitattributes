@@ -1,0 +1,3 @@
+# Keep LF in checkouts on Windows too: heredocs and templates are written
+# into generated files (AndroidManifest.xml, runners) byte for byte.
+* text=auto eol=lf

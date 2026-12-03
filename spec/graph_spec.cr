@@ -54,7 +54,7 @@ describe Garnet::CLI::DependencyGraph do
       workspace = Garnet::CLI::Workspace.new(root)
       graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["vendored"]])
       graph.names.should eq ["remote", "vendored"]
-      graph.shards.first.dir.should eq File.join(root, "vendored/lib/remote")
+      graph.shards.first.dir.should eq File.join(root, "vendored", "lib", "remote")
     end
   end
 
@@ -119,13 +119,15 @@ describe Garnet::CLI::CrystalPath do
     with_tree(tree) do |root|
       workspace = Garnet::CLI::Workspace.new(root)
       graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["garnet-top"]])
-      path = Garnet::CLI::CrystalPath.compute("lib:/std:#{root}/base/src", graph.shards)
+      sep = Garnet::CLI::Host::PATH_SEPARATOR
+      base = File.join(root, "base", "src")
+      path = Garnet::CLI::CrystalPath.compute("lib#{sep}/std#{sep}#{base}", graph.shards)
       # garnet-top has no src directory, so it adds nothing.
-      path.should eq "lib:/std:#{root}/base/src:#{root}/mid/src"
+      path.should eq "lib#{sep}/std#{sep}#{base}#{sep}#{File.join(root, "mid", "src")}"
     end
   end
 
   it "keeps absolute entries as stdlib directories" do
-    Garnet::CLI::CrystalPath.stdlib_dirs("lib:#{Dir.current}").should eq [Dir.current]
+    Garnet::CLI::CrystalPath.stdlib_dirs("lib#{Garnet::CLI::Host::PATH_SEPARATOR}#{Dir.current}").should eq [Dir.current]
   end
 end

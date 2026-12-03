@@ -34,7 +34,7 @@ describe Garnet::CLI::Requires do
   it "follows relative and glob requires from entry files" do
     with_tree(tree) do |root|
       files, uses = Garnet::CLI::Requires.closure([File.join(root, "game/main.cr")])
-      files.map { |file| file.lchop(root + "/") }.should eq ["game/main.cr", "game/parts/a.cr", "game/shared.cr"]
+      files.map { |file| Path[file].relative_to(root).to_posix.to_s }.should eq ["game/main.cr", "game/parts/a.cr", "game/shared.cr"]
       uses.map(&.name).should eq ["json", "garnet-ui/ios", "mystery", "garnet-ui"]
     end
   end
@@ -56,6 +56,19 @@ describe Garnet::CLI::Requires do
       scene_only = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["garnet-scene"]], development: false)
       undeclared = checker.check("game", "game", [Garnet::CLI::Requires::Use.new("garnet-ui", "g.cr", 1)], [] of String, scene_only)
       undeclared.first.kind.should eq :undeclared
+    end
+  end
+
+  it "finds the shards a build's require closure reaches" do
+    with_tree(tree.merge({
+      "editor/shard.yml"              => shard_yml("garnet-editor"),
+      "editor/src/garnet-editor.cr"   => "",
+      "scene/src/garnet-scene.cr"     => "require \"./garnet-scene/*\"\n",
+      "scene/src/garnet-scene/one.cr" => "{% if flag?(:never) %}\n  require \"garnet-math/vector\"\n{% end %}\n",
+    })) do |root|
+      workspace = Garnet::CLI::Workspace.new(root)
+      reached = Garnet::CLI::Requires.reachable_shards([File.join(root, "game", "main.cr")], workspace.shards.values)
+      reached.to_a.sort.should eq ["garnet-math", "garnet-scene", "garnet-ui"]
     end
   end
 end

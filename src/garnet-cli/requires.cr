@@ -1,4 +1,5 @@
 require "./graph"
+require "./host"
 
 module Garnet::CLI
   # Finds `require` statements and the shards that satisfy them, to check
@@ -70,13 +71,36 @@ module Garnet::CLI
     # The files `require "name"` loads, relative to *dir*.
     def self.expand(dir : String, name : String) : Array(String)
       if name.ends_with?("/**")
-        Dir.glob(File.join(File.expand_path(name.rchop("/**"), dir), "**", "*.cr")).sort
+        Host.glob(File.join(File.expand_path(name.rchop("/**"), dir), "**", "*.cr")).sort
       elsif name.ends_with?("/*")
-        Dir.glob(File.join(File.expand_path(name.rchop("/*"), dir), "*.cr")).sort
+        Host.glob(File.join(File.expand_path(name.rchop("/*"), dir), "*.cr")).sort
       else
         path = File.expand_path(name.rchop(".cr"), dir)
         [path + ".cr", File.join(path, "#{File.basename(path)}.cr")].select { |candidate| File.file?(candidate) }.first(1)
       end
+    end
+
+    # The names of the *shards* whose source files the require closure of
+    # *entries* reaches: relative requires are followed, and each other
+    # require is resolved to the shard whose `src` provides it, whose files
+    # are then followed in turn. Like `.scan`, it reads require lines without
+    # evaluating macros, so flag-guarded requires count as reached.
+    def self.reachable_shards(entries : Array(String), shards : Enumerable(ShardManifest)) : Set(String)
+      sources = shards.compact_map { |shard| shard.src_dir.try { |src| {shard.name, src} } }
+      reached = Set(String).new
+      followed = Set(String).new
+      pending = entries
+      until pending.empty?
+        files, uses = closure(pending)
+        followed.concat(files)
+        pending = [] of String
+        uses.each do |use|
+          name, src = sources.find { |(_, dir)| provides?(dir, use.name) } || next
+          reached << name
+          expand(src, "./#{use.name}").each { |file| pending << file unless followed.includes?(file) }
+        end
+      end
+      reached
     end
 
     # Matches uses to providers and reports those the declared graph lacks.

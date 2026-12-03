@@ -38,7 +38,7 @@ describe Garnet::CLI::Project do
     project.name.should eq "Star Pilot"
     project.executable.should eq "StarPilot"
     project.build.should eq "1"
-    project.path(project.entry).should eq "/game/src/main.cr"
+    project.path(project.entry).should eq File.expand_path("src/main.cr", "/game")
     project.asset_roots.should eq ["assets"]
     project.asset_manifest.should eq "assets.source.json"
     project.assets_embedded.should be_false
@@ -293,13 +293,13 @@ describe Garnet::CLI::Project do
 
       builder = Garnet::CLI::Builder.new(project)
       runner = builder.entry
-      runner.should end_with(".garnet/generated/runner.cr")
+      runner.should end_with(File.join(".garnet", "generated", "runner.cr"))
       File.read(runner).should contain(%(require "garnet-engine/desktop"))
       File.read(runner).should contain("src/handlers.cr")
       File.read(runner).should contain("Garnet::App.run")
 
       ed_runner = builder.synthesize_editor_runner
-      ed_runner.should end_with(".garnet/generated/editor_runner.cr")
+      ed_runner.should end_with(File.join(".garnet", "generated", "editor_runner.cr"))
       File.read(ed_runner).should contain(%(require "garnet-scene-data/editor/host"))
       File.read(ed_runner).should contain("Garnet::Editor::Host.run")
       # Editor plugin bundles and project editor plugins are compiled into the editor only.

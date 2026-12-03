@@ -111,6 +111,43 @@ No Gradle or Java code is involved:
   `$ANDROID_HOME/ndk/*`), build-tools, a platform `android.jar`, Java (for
   `keytool` and `apksigner`), Perl (to configure OpenSSL) and `adb`.
 
+## Windows builds
+
+Windows has no separate platform value: a `"platform": "desktop"` target
+builds for the host, so on Windows `garnet build` writes
+`.garnet/build/<target>-<profile>/<executable>.exe` with the MSVC toolchain.
+Building a Windows `.exe` from macOS or Linux is not supported, because it
+needs MSVC's linker and the Windows SDK libraries.
+
+Setup:
+
+1. Install [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)
+   with "Desktop development with C++" (the MSVC x64 tools and a Windows SDK),
+   and [Crystal for Windows](https://crystal-lang.org/install/on_windows/).
+2. Download [GLFW 3.4](https://github.com/glfw/glfw/releases)
+   (`glfw-3.4.bin.WIN64.zip`) and add its `lib-vc2022` folder to
+   `CRYSTAL_LIBRARY_PATH`. Entries are `;`-separated, so start from the
+   compiler's default, for example in Git Bash:
+   `export CRYSTAL_LIBRARY_PATH="$(crystal env CRYSTAL_LIBRARY_PATH);C:\glfw-3.4.bin.WIN64\lib-vc2022"`.
+3. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
+   `garnet-platform-glfw/sdl_gamepads`, and the LunarG Vulkan SDK for Vulkan
+   targets.
+4. Run `garnet doctor`. On Windows it checks MSVC's `cl.exe` and `link.exe`
+   (found with `vswhere`), the Windows SDK, GLFW's `glfw3dll.lib` and
+   `glfw3.dll`, and optionally SDL3 and the Vulkan SDK (`garnet doctor vulkan`).
+
+After linking, the build copies the DLLs the executable imports beside it.
+Crystal already copies those named by `@[Link(dll: ...)]` (Boehm GC, iconv,
+`glfw3.dll`); `garnet build` then reads the `.exe`'s PE import tables and
+copies any other DLL that Windows does not provide from
+`CRYSTAL_LIBRARY_PATH`, the compiler's directory or `PATH`, and warns about
+any it cannot find. The folder can then be zipped and run on another
+machine that has the Visual C++ runtime.
+
+`CRYSTAL_PATH`, `GARNET_SHARD_PATH` and the output of `garnet env --plain`
+use `;` separators on Windows. Shard `postinstall` scripts run through
+`cmd.exe` there, so `make`-based natives need `make` on `PATH`.
+
 ## Editor profiles
 
 `editor.profiles` in `garnet.project.json` names sets of editor modes and

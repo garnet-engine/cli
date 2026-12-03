@@ -3,6 +3,8 @@ require "./unwind"
 require "./timings"
 require "./editor_session"
 require "./android_build"
+require "./windows_runtime"
+require "./requires"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -22,9 +24,10 @@ module Garnet::CLI
       @graph ||= context.graph([project.root(target)])
     end
 
-    # Default executable location: `.garnet/build/<target>-<profile>/<executable>`.
+    # Default executable location: `.garnet/build/<target>-<profile>/<executable>`
+    # (`<executable>.exe` on Windows).
     def default_output(release : Bool) : String
-      File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}", project.executable)
+      Host.executable(File.join(project_state, "build", "#{target.name}-#{release ? "release" : "debug"}", project.executable))
     end
 
     # The project's ignored state directory.
@@ -33,8 +36,16 @@ module Garnet::CLI
     end
 
     # Linker search paths for common native package locations on this host.
+    # On Windows (MSVC's `link.exe`) only the Vulkan SDK's `Lib`; libraries
+    # are found through `CRYSTAL_LIBRARY_PATH` there.
     def self.host_link_flags : Array(String)
       flags = [] of String
+      {% if flag?(:win32) %}
+        if sdk = ENV["VULKAN_SDK"]?
+          flags << "/LIBPATH:#{File.join(sdk, "Lib")}"
+        end
+        return flags
+      {% end %}
       {% if flag?(:darwin) %}
         flags << "-L/opt/homebrew/lib" if Dir.exists?("/opt/homebrew/lib")
       {% end %}
@@ -146,7 +157,7 @@ module Garnet::CLI
 
     # Where `#build_editor` installs the editor executable by default.
     def editor_output(release : Bool) : String
-      File.join(project_state, "build", "#{target.name}-editor-#{release ? "release" : "debug"}", "#{project.executable}-editor")
+      Host.executable(File.join(project_state, "build", "#{target.name}-editor-#{release ? "release" : "debug"}", "#{project.executable}-editor"))
     end
 
     # Builds the Garnet Editor for this project and returns its executable path.
@@ -157,7 +168,7 @@ module Garnet::CLI
     # raises `EditorBuildFailed` holding everything the build printed.
     def build_editor(release : Bool = false, output : String? = nil) : String
       raise Error.new("garnet edit supports desktop targets; #{target.name} is #{target.platform}") unless target.platform == "desktop"
-      ed_output = File.expand_path(output || editor_output(release))
+      ed_output = Host.executable(File.expand_path(output || editor_output(release)))
       staged = File.join(File.dirname(ed_output), "staging", File.basename(ed_output))
       Dir.mkdir_p(File.dirname(staged))
       log = IO::Memory.new
@@ -167,17 +178,24 @@ module Garnet::CLI
         raise EditorBuildFailed.new(error.message || "the editor build failed", log.to_s)
       end
       Builder.install(staged, ed_output)
+      {% if flag?(:win32) %}
+        deploy_runtime(ed_output)
+      {% end %}
       ed_output
     end
 
     # Moves the executable *staged* over *output*, with its `.dSYM` bundle
-    # when there is one. The rename is atomic on one filesystem.
+    # or `.pdb` file when there is one. The rename is atomic on one
+    # filesystem.
     def self.install(staged : String, output : String) : Nil
       File.rename(staged, output)
       symbols = "#{staged}.dSYM"
-      return unless Dir.exists?(symbols)
-      FileUtils.rm_rf("#{output}.dSYM")
-      File.rename(symbols, "#{output}.dSYM")
+      if Dir.exists?(symbols)
+        FileUtils.rm_rf("#{output}.dSYM")
+        File.rename(symbols, "#{output}.dSYM")
+      end
+      pdb = "#{staged.rchop(File.extname(staged))}.pdb"
+      File.rename(pdb, "#{output.rchop(File.extname(output))}.pdb") if File.file?(pdb)
     end
 
     private def compile_editor(ed_output : String, release : Bool) : Nil
@@ -270,9 +288,9 @@ module Garnet::CLI
       return build_ios(release, output) if target.ios?
       return build_web(release, output) if target.web?
       return AndroidBuild.new(self).build(release, output) if target.android?
-      output = File.expand_path(output || default_output(release))
+      output = Host.executable(File.expand_path(output || default_output(release)))
       Dir.mkdir_p(File.dirname(output))
-      context.build_natives(graph)
+      context.build_natives(graph, required: Requires.reachable_shards([entry], graph.shards))
       environment = context.environment(graph, File.join(project_state, "cache", target.name))
       context.output.puts "garnet: building #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
       started = Time.instant
@@ -284,7 +302,26 @@ module Garnet::CLI
         run!("crystal", compile_arguments(entry, output, release), environment, transcript: timings? ? transcript : nil)
       end
       write_timings(transcript.to_s, release, (Time.instant - started).total_seconds) if timings?
+      {% if flag?(:win32) %}
+        deploy_runtime(output)
+      {% end %}
       output
+    end
+
+    # Copies the DLLs *executable* imports beside it (see `WindowsRuntime`),
+    # searching where Crystal does, and warns about any it cannot find.
+    def deploy_runtime(executable : String) : WindowsRuntime::Deployment
+      library_path = capture("crystal", ["env", "CRYSTAL_LIBRARY_PATH"]).strip
+      compiler = Process.find_executable("crystal").try { |path| File.dirname(path) }
+      search = WindowsRuntime.search_dirs(library_path, compiler, ENV["PATH"]? || "")
+      windows = ENV["SystemRoot"]? || "C:\\Windows"
+      deployment = WindowsRuntime.deploy(executable, search, [File.join(windows, "System32"), windows])
+      deployment.copied.each { |path| context.output.puts "garnet: copied #{File.basename(path)} beside #{File.basename(executable)}" }
+      unless deployment.missing.empty?
+        context.output.puts "garnet: warning: #{File.basename(executable)} needs #{deployment.missing.join(", ")}, found in no " \
+                            "CRYSTAL_LIBRARY_PATH or PATH directory; copy them beside it"
+      end
+      deployment
     end
 
     # Where `#build` writes compile timings for *release* builds of this target.
@@ -356,7 +393,7 @@ module Garnet::CLI
       patterns = files.empty? ? project.specs : files
       specs = patterns.flat_map do |pattern|
         path = project.path(pattern)
-        pattern.includes?('*') ? Dir.glob(path).sort : [path]
+        pattern.includes?('*') ? Host.glob(path).sort : [path]
       end
       raise Error.new("No specs found. Add \"specs\" to #{Project::FILENAME} or a spec/ directory") if specs.empty?
       context.build_natives(graph)

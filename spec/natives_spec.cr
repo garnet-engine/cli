@@ -3,12 +3,13 @@ require "./spec_helper"
 describe Garnet::CLI::NativeBuilder do
   it "finds the input directory of common postinstall commands" do
     input = ->(command : String) { Garnet::CLI::NativeBuilder.input_dir(command, "/s") }
-    input.call("make -C native").should eq "/s/native"
-    input.call("cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/build").should eq "/s/native"
-    input.call("cd src/lib_stb_image/ext && make").should eq "/s/src/lib_stb_image/ext"
-    input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq "/s/native"
-    input.call("cargo build --manifest-path=rust/Cargo.toml").should eq "/s/rust"
-    input.call("./configure && make").should eq "/s"
+    expected = ->(relative : String) { File.expand_path(relative, "/s") }
+    input.call("make -C native").should eq expected.call("native")
+    input.call("cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release && cmake --build native/build").should eq expected.call("native")
+    input.call("cd src/lib_stb_image/ext && make").should eq expected.call("src/lib_stb_image/ext")
+    input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq expected.call("native")
+    input.call("cargo build --manifest-path=rust/Cargo.toml").should eq expected.call("rust")
+    input.call("./configure && make").should eq expected.call(".")
   end
 
   it "plans a step for each shard with a postinstall, in graph order" do
@@ -22,7 +23,7 @@ describe Garnet::CLI::NativeBuilder do
       graph = Garnet::CLI::DependencyGraph.new(workspace, [workspace.shards["c"]])
       steps = Garnet::CLI::NativeBuilder.plan(graph.shards)
       steps.map(&.shard).should eq ["a", "c"]
-      steps.map(&.input).should eq [File.join(root, "a/native"), File.join(root, "c/shaders")]
+      steps.map(&.input).should eq [File.join(root, "a", "native"), File.join(root, "c", "shaders")]
     end
   end
 
@@ -52,6 +53,18 @@ describe Garnet::CLI::NativeBuilder do
       builder.build([step]).size.should eq 1
       File.read(File.join(shard, "native/log.txt")).lines.size.should eq 2
       Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), log, force: true).stale?(step).should be_true
+    end
+  end
+
+  it "only warns when a step fails for a shard the build does not require" do
+    with_tree({"s/native/x" => ""}) do |root|
+      step = Garnet::CLI::NativeStep.new("editor-only", File.join(root, "s"), "exit 3", File.join(root, "s/native"))
+      log = IO::Memory.new
+      builder = Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), log)
+      builder.build([step], required: Set{"game"}).should be_empty
+      log.to_s.should contain("warning: Native build for editor-only failed")
+      builder.stale?(step).should be_true
+      expect_raises(Garnet::CLI::Error, /Native build for editor-only failed/) { builder.build([step], required: Set{"editor-only"}) }
     end
   end
 

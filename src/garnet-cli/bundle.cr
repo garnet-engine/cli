@@ -343,7 +343,7 @@ module Garnet::CLI
         from = File.join(source, name)
         next if File.symlink?(from) && !File.exists?(from)
         # Never copy the bundle being built into itself.
-        next if inside == File.expand_path(from) || inside.starts_with?(File.expand_path(from) + "/")
+        next if Host.inside?(inside, from)
         copy_tree(from, File.join(destination, name))
       end
     end
