@@ -142,9 +142,23 @@ module Garnet::CLI
     # Cross-compiles the game and returns the object file.
     private def compile(work : String, release : Bool) : String
       environment = builder.context.environment(builder.graph, File.join(builder.project_state, "cache", target.name))
+      environment["PATH"] = [pkg_config_shim, ENV["PATH"]?].compact.join(Host::PATH_SEPARATOR) if Host::WINDOWS
       object = File.join(work, project.executable)
       builder.run!("crystal", Android.crystal_arguments(builder.entry, object, target, release), environment)
       "#{object}.o"
+    end
+
+    # Builds the `pkg-config.exe` stand-in (see `Android.pkg_config_source`)
+    # once per source, and returns its directory.
+    private def pkg_config_shim : String
+      source = Android.pkg_config_source
+      dir = File.join(builder.context.state_dir, "android", "pkg-config-#{Digest::SHA256.hexdigest(source)[0, 8]}")
+      executable = File.join(dir, "pkg-config.exe")
+      return dir if File.file?(executable)
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "pkg-config.cr"), source)
+      builder.run!("crystal", ["build", File.join(dir, "pkg-config.cr"), "-o", executable])
+      dir
     end
 
     # Links `libmain.so` and returns it.

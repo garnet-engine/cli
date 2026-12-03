@@ -144,6 +144,31 @@ module Garnet::CLI
       "aarch64-linux-android#{api}"
     end
 
+    # The versions the `pkg-config` stand-in reports (see
+    # `pkg_config_source`): those of the libraries the build compiles.
+    def self.pkg_config_versions : Hash(String, String)
+      openssl = OPENSSL_VERSION.lchop("openssl-")
+      {"bdw-gc" => GC_VERSION.lchop('v'), "libpcre2-8" => PCRE2_VERSION.lchop("pcre2-"), "libcrypto" => openssl, "libssl" => openssl}
+    end
+
+    # The source of the `pkg-config.exe` stand-in for cross-compiles on
+    # Windows hosts. Crystal's standard library asks `pkg-config` for
+    # library versions at compile time, for Boehm GC with a macro command
+    # that Windows hands to `CreateProcess` whole (`pkg-config "bdw-gc"
+    # --modversion || printf "0.0.0"`), so `pkg-config.exe` must exist and
+    # succeed. It answers `--modversion` with the version of the library the
+    # Android build compiles, prints nothing for other queries, and exits 0.
+    def self.pkg_config_source(versions : Hash(String, String) = pkg_config_versions) : String
+      <<-CRYSTAL
+        VERSIONS = #{versions.inspect}
+        if ARGV.includes?("--modversion")
+          name = ARGV.map(&.strip('"')).find { |argument| VERSIONS.has_key?(argument) }
+          puts VERSIONS[name] if name
+        end
+
+        CRYSTAL
+    end
+
     # `crystal build` arguments that cross-compile *entry* to `<object>.o`.
     def self.crystal_arguments(entry : String, object : String, target : ProjectTarget, release : Bool) : Array(String)
       arguments = ["build", entry, "--cross-compile", "--target", triple(target.min_sdk), target.backend_flag, "-o", object]
@@ -214,7 +239,9 @@ module Garnet::CLI
     # which the Windows NDK only has as a `.cmd`, so *shims* holds a shell
     # script of that name that runs the NDK's clang for the target.
     def self.openssl_msys2_script(source : String, shims : String, api : Int32, jobs : Int32) : String
-      configure = openssl_arguments(msys_path(source), api).map { |word| "'#{word}'" }.join(' ')
+      arguments = openssl_arguments(source, api)
+      arguments[0] = msys_path(arguments[0])
+      configure = arguments.map { |word| "'#{word}'" }.join(' ')
       %(export PATH="#{msys_path(shims)}:$PATH" && perl #{configure} && make -j#{jobs} build_libs)
     end
 

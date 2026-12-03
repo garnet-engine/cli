@@ -138,6 +138,21 @@ describe Garnet::CLI::Android do
     end
   end
 
+  it "answers the standard library's pkg-config queries with the built libraries' versions" do
+    Garnet::CLI::Android.pkg_config_versions.should eq({"bdw-gc" => "8.2.12", "libpcre2-8" => "10.44", "libcrypto" => "3.0.15", "libssl" => "3.0.15"})
+    with_tree({"pkg-config.cr" => Garnet::CLI::Android.pkg_config_source}) do |root|
+      source = File.join(root, "pkg-config.cr")
+      answer = ->(arguments : Array(String)) do
+        io = IO::Memory.new
+        status = Process.run("crystal", ["run", source, "--"] + arguments, output: io, error: Process::Redirect::Inherit)
+        status.success?.should be_true
+        io.to_s
+      end
+      answer.call([%("bdw-gc"), "--silence-errors", "--modversion", "||", "printf", %("0.0.0")]).should eq "8.2.12\n"
+      answer.call(["--silence-errors", "--variable=includedir", "libssl"]).should eq ""
+    end
+  end
+
   it "builds OpenSSL in MSYS2's bash on Windows hosts" do
     Garnet::CLI::Android.msys_path("C:\\Android\\ndk\\27.2").should eq "/c/Android/ndk/27.2"
     Garnet::CLI::Android.msys_path("D:/a/b").should eq "/d/a/b"
