@@ -169,7 +169,8 @@ module Garnet::CLI
       FileUtils.rm_rf(assets)
       Dir.mkdir_p(assets)
       Bundler.new(builder).stage_content(assets)
-      if File.file?(source = project.path(Project::FILENAME))
+      source = project.path(Project::FILENAME)
+      if File.file?(source)
         File.write(File.join(assets, Project::FILENAME), Android.runtime_project(File.read(source), target.name))
       end
       files = Android.files(assets)

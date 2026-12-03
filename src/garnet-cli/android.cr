@@ -48,7 +48,7 @@ module Garnet::CLI
 
     # The newest versioned directory in *dir* (such as `build-tools/35.0.0`).
     def self.newest(dir : String) : String?
-      return nil unless Dir.exists?(dir)
+      return unless Dir.exists?(dir)
       versions = Dir.children(dir).select { |name| name[0]?.try(&.ascii_number?) && Dir.exists?(File.join(dir, name)) }
       versions.max_by? { |name| name.split(/[.\-]/).map { |part| part.to_i? || 0 } }.try { |name| File.join(dir, name) }
     end
@@ -64,7 +64,7 @@ module Garnet::CLI
       exact = File.join(sdk, "platforms", "android-#{api}", "android.jar")
       return exact if File.file?(exact)
       dir = File.join(sdk, "platforms")
-      return nil unless Dir.exists?(dir)
+      return unless Dir.exists?(dir)
       levels = Dir.children(dir).compact_map { |name| name.lchop?("android-").try(&.to_i?) }
       levels.sort.reverse_each do |level|
         jar = File.join(dir, "android-#{level}", "android.jar")
@@ -226,7 +226,7 @@ module Garnet::CLI
     # `GARNET_ANDROID_KEY_PASSWORD` (the store password by default), or
     # `nil` when no keystore is set.
     def self.release_keystore(env = ENV) : Keystore?
-      path = env["GARNET_ANDROID_KEYSTORE"]?.presence || return nil
+      path = env["GARNET_ANDROID_KEYSTORE"]?.presence || return
       password = env["GARNET_ANDROID_KEYSTORE_PASSWORD"]?.presence ||
                  raise Error.new("GARNET_ANDROID_KEYSTORE is set; also set GARNET_ANDROID_KEYSTORE_PASSWORD")
       key_alias = env["GARNET_ANDROID_KEY_ALIAS"]?.presence ||
