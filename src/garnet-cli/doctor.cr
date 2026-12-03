@@ -21,6 +21,23 @@ module Garnet::CLI
       {"tree-sitter", "tree-sitter.lib", nil},
     ] of {String, String, String?}
 
+    # Install hints that differ between Homebrew hosts and Windows.
+    HOST_HINTS = {% if flag?(:win32) %}
+                   {
+                     java:        "install a JDK 17 or later, such as Microsoft's OpenJDK 21",
+                     android_sdk: "https://developer.android.com/studio#command-tools",
+                     android_ndk: %(sdkmanager "ndk;27.2.12479018"),
+                     emscripten:  "install the emsdk (https://emscripten.org/docs/getting_started/downloads.html)",
+                   }
+                 {% else %}
+                   {
+                     java:        "brew install openjdk@21",
+                     android_sdk: "brew install --cask android-commandlinetools",
+                     android_ndk: %(sdkmanager "ndk;27.2.12479018" or brew install --cask android-ndk),
+                     emscripten:  "brew install emscripten (or the emsdk)",
+                   }
+                 {% end %}
+
     # One check's outcome. *required* failures make `doctor` exit non-zero.
     record Check, name : String, ok : Bool, detail : String, required : Bool, hint : String? = nil
 
@@ -102,7 +119,7 @@ module Garnet::CLI
       {% else %}
         results << tool("perl", ["-e", "print qq(perl $^V)"], false, "Configures OpenSSL for Android builds")
       {% end %}
-      results << tool("java", ["-version"], false, "Runs keytool and apksigner for Android builds (brew install openjdk@21, or set JAVA_HOME)")
+      results << tool("java", ["-version"], false, "Runs keytool and apksigner for Android builds (#{HOST_HINTS[:java]}, or set JAVA_HOME)")
       results << tool("adb", ["version"], false, "Installs APKs on devices and emulators; part of the SDK platform-tools")
     end
 
@@ -129,11 +146,11 @@ module Garnet::CLI
       results = [] of Check
       sdk = Android.sdk(env)
       results << Check.new("Android SDK", !sdk.nil?, sdk || "not found", false,
-        "Install the Android command-line tools and export ANDROID_HOME (brew install --cask android-commandlinetools)")
+        "Install the Android command-line tools and set ANDROID_HOME (#{HOST_HINTS[:android_sdk]})")
       ndk = Android.ndk(env)
       clang = ndk.try { |dir| Android.clang(dir) }
       results << Check.new("Android NDK", !clang.nil? && File.exists?(clang), ndk.try { |dir| ndk_version(dir) } || "not found", false,
-        "Install the NDK (sdkmanager \"ndk;27.2.12479018\" or brew install --cask android-ndk) and export ANDROID_NDK_HOME")
+        "Install the NDK (#{HOST_HINTS[:android_ndk]}) and set ANDROID_NDK_HOME")
       tools = sdk.try { |dir| Android.build_tools(dir) }
       missing = tools ? Android.build_tool_files(tools).reject { |_, path| File.exists?(path) }.keys : [] of String
       results << Check.new("Android build-tools", !tools.nil? && missing.empty?,
@@ -277,7 +294,7 @@ module Garnet::CLI
 
     # The Emscripten toolchain `garnet build` uses for web targets.
     private def web_checks(results : Array(Check)) : Nil
-      results << tool("emcc", ["--version"], false, "Builds web targets: brew install emscripten (or the emsdk)")
+      results << tool("emcc", ["--version"], false, "Builds web targets: #{HOST_HINTS[:emscripten]}")
       results << tool("cargo", ["--version"], false, "Builds the web physics3d library (https://rustup.rs)") unless results.any?(&.name.==("cargo"))
       results << tool("curl", ["--version"], false, "Fetches the web build's third-party sources")
       rustup = version("rustup", ["target", "list", "--installed"])
