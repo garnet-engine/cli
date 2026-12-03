@@ -56,6 +56,18 @@ describe Garnet::CLI::NativeBuilder do
     end
   end
 
+  it "only warns when a step fails for a shard the build does not require" do
+    with_tree({"s/native/x" => ""}) do |root|
+      step = Garnet::CLI::NativeStep.new("editor-only", File.join(root, "s"), "exit 3", File.join(root, "s/native"))
+      log = IO::Memory.new
+      builder = Garnet::CLI::NativeBuilder.new(File.join(root, "stamps"), log)
+      builder.build([step], required: Set{"game"}).should be_empty
+      log.to_s.should contain("warning: Native build for editor-only failed")
+      builder.stale?(step).should be_true
+      expect_raises(Garnet::CLI::Error, /Native build for editor-only failed/) { builder.build([step], required: Set{"editor-only"}) }
+    end
+  end
+
   it "reports a failing step and records no stamp" do
     with_tree({"s/native/x" => ""}) do |root|
       step = Garnet::CLI::NativeStep.new("bad", File.join(root, "s"), "exit 3", File.join(root, "s/native"))

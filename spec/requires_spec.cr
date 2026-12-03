@@ -58,4 +58,17 @@ describe Garnet::CLI::Requires do
       undeclared.first.kind.should eq :undeclared
     end
   end
+
+  it "finds the shards a build's require closure reaches" do
+    with_tree(tree.merge({
+      "editor/shard.yml"              => shard_yml("garnet-editor"),
+      "editor/src/garnet-editor.cr"   => "",
+      "scene/src/garnet-scene.cr"     => "require \"./garnet-scene/*\"\n",
+      "scene/src/garnet-scene/one.cr" => "{% if flag?(:never) %}\n  require \"garnet-math/vector\"\n{% end %}\n",
+    })) do |root|
+      workspace = Garnet::CLI::Workspace.new(root)
+      reached = Garnet::CLI::Requires.reachable_shards([File.join(root, "game", "main.cr")], workspace.shards.values)
+      reached.to_a.sort.should eq ["garnet-math", "garnet-scene", "garnet-ui"]
+    end
+  end
 end

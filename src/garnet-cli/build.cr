@@ -4,6 +4,7 @@ require "./timings"
 require "./editor_session"
 require "./android_build"
 require "./windows_runtime"
+require "./requires"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -289,7 +290,7 @@ module Garnet::CLI
       return AndroidBuild.new(self).build(release, output) if target.android?
       output = Host.executable(File.expand_path(output || default_output(release)))
       Dir.mkdir_p(File.dirname(output))
-      context.build_natives(graph)
+      context.build_natives(graph, required: Requires.reachable_shards([entry], graph.shards))
       environment = context.environment(graph, File.join(project_state, "cache", target.name))
       context.output.puts "garnet: building #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
       started = Time.instant
