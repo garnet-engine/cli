@@ -29,6 +29,21 @@ compiler's memory after it, and how many object files were reused, in
 result includes the same timings. The editor passes `--timings` on every
 build and shows the last build's phases in its Diagnostics panel.
 
+## Profiling builds
+
+`garnet build --profiling` makes an optimised build with the profile
+session recorder compiled in (`-Dgarnet_profile`, see the garnet-runtime
+README), in `.garnet/build/<target>-profile/`. It works for every target
+(desktop, iOS, Android and web). When the game exits it writes a `.gprof`
+session file, named by `GARNET_PROFILE` (on iOS and Android, in the app's
+data directory). Open it in the editor's Profiler (**Open Profile
+Session…**). Release builds never include the recorder.
+
+`garnet run --profiling [--session FILE]` builds and runs a profiling build
+and records to `FILE`, by default
+`.garnet/profiles/<target>-<time>.gprof`, then prints the path.
+`garnet bundle --profiling` bundles a profiling build.
+
 `garnet new` also writes a `shard.yml` whose `crystalline.main` names the
 handler file. crystalline (the editor Code mode's language server) needs it
 to know what to type-check. The game's dependencies stay in

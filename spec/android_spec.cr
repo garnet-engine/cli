@@ -62,6 +62,9 @@ describe Garnet::CLI::Android do
       "-o", "/w/Star", "--release", "-Dstar",
     ]
     Garnet::CLI::Android.crystal_arguments("/game/android.cr", "/w/Star", target, release: false).should_not contain "--release"
+    Garnet::CLI::Android.crystal_arguments("/game/android.cr", "/w/Star", target, true, ["-Dstar", "-Dgarnet_profile"]).last(2).should eq [
+      "-Dstar", "-Dgarnet_profile",
+    ]
   end
 
   it "configures Boehm and PCRE2 for the NDK" do

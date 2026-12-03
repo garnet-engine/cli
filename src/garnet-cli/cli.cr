@@ -17,7 +17,9 @@ module Garnet::CLI
 
     Project commands (run inside a project, or pass --project DIR):
       new NAME [--dir DIR] [--app-id ID]   Create a project
-      run [--target T] [--release] [-- ARGS]
+      run [--target T] [--release] [--profiling [--session FILE]] [-- ARGS]
+                                            --profiling records a profile session (default
+                                            .garnet/profiles/<target>-<time>.gprof)
       edit [--target T] [--release] [--profile NAME] [SCENE] [-- ARGS]
                                             Open the editor; NAME is one of editor.profiles
                                             (default editor.profile). Falls back to the last
@@ -32,9 +34,11 @@ module Garnet::CLI
                                             move ID PATH | reimport ID | settings ID [KEY=VALUE ...] |
                                             apply ID FILE [--dry-run] [--revision N] | validate [ID] |
                                             schema KIND [--operations] [--schema NAME]; prints JSON
-      build [--target T] [--release] [-o FILE] [--json] [--timings]
+      build [--target T] [--release] [--profiling] [-o FILE] [--json] [--timings]
+                                            --profiling: release build with the profile
+                                            session recorder (-Dgarnet_profile)
       test [--target T] [--release] [SPEC ...]
-      bundle [--target T] [--executable FILE] [-o OUT.app] [--force]
+      bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]
       validate [--json]                     Check garnet.project.json
       schema project                        Print the JSON Schema of garnet.project.json
 
@@ -182,31 +186,38 @@ module Garnet::CLI
     out_file = nil
     json = false
     timings = false
-    parse(arguments, "garnet build [--target T] [--release] [-o FILE] [--json] [--timings]") do |options|
+    profiling = false
+    parse(arguments, "garnet build [--target T] [--release] [--profiling] [-o FILE] [--json] [--timings]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised build") { release = true }
+      options.on("--profiling", PROFILING_HELP) { release = profiling = true }
       options.on("-o FILE", "--output FILE", "Output path") { |value| out_file = value }
       options.on("--json", "Print one JSON result, with compiler errors by file, line and column") { json = true }
       options.on("--timings", "Record each compiler phase's time and memory to timings.json") { timings = true }
     end
-    return build_json(project_dir, target, release, out_file, output, timings) if json
+    return build_json(project_dir, target, release, out_file, output, timings, profiling) if json
     builder = Builder.new(load_project(project_dir), target)
     builder.timings = timings
+    builder.profiling = profiling
     output.puts builder.build(release, out_file)
     0
   end
 
+  PROFILING_HELP = "Optimised build that records a profile session (-Dgarnet_profile)"
+
   # `garnet build --json`: build output is captured and summarized as
-  # `{success, project, target, release, output | problems, log}`.
-  private def self.build_json(project_dir, target, release, out_file, output, timings = false) : Int32
+  # `{success, project, target, release, profiling, output | problems, log}`.
+  private def self.build_json(project_dir, target, release, out_file, output, timings = false, profiling = false) : Int32
     log = IO::Memory.new
     project = load_project(project_dir)
     builder = Builder.new(project, target, Context.open(project, output: log))
     builder.compiler_json = true
     builder.timings = timings
+    builder.profiling = profiling
     started = Time.instant
-    result = {"project" => JSON::Any.new(project.name), "target" => JSON::Any.new(builder.target.name), "release" => JSON::Any.new(release)}
+    result = {"project" => JSON::Any.new(project.name), "target" => JSON::Any.new(builder.target.name), "release" => JSON::Any.new(release),
+              "profiling" => JSON::Any.new(profiling)}
     begin
       path = builder.build(release, out_file)
       result["success"] = JSON::Any.new(true)
@@ -242,12 +253,19 @@ module Garnet::CLI
     project_dir = nil
     target = nil
     release = false
-    parse(own, "garnet run [--target T] [--release] [-- ARGS]") do |options|
+    profiling = false
+    session = nil
+    parse(own, "garnet run [--target T] [--release] [--profiling [--session FILE]] [-- ARGS]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised build") { release = true }
+      options.on("--profiling", PROFILING_HELP) { release = profiling = true }
+      options.on("--session FILE", "Where --profiling writes the session") { |value| session = value }
     end
-    Builder.new(load_project(project_dir), target).run(program, release)
+    raise OptionParser::InvalidOption.new("--session needs --profiling") if session && !profiling
+    builder = Builder.new(load_project(project_dir), target)
+    builder.profiling = profiling
+    builder.run(program, release, session)
   end
 
   private def self.edit_project(arguments) : Int32
@@ -331,14 +349,18 @@ module Garnet::CLI
     executable = nil
     out_file = nil
     force = false
-    parse(arguments, "garnet bundle [--target T] [--executable FILE] [-o OUT.app] [--force]") do |options|
+    profiling = false
+    parse(arguments, "garnet bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Desktop target") { |value| target = value }
       options.on("--executable FILE", "Bundle this executable instead of building") { |value| executable = value }
       options.on("-o OUT.app", "--output OUT.app", "Bundle path") { |value| out_file = value }
       options.on("--force", "Replace an existing bundle") { force = true }
+      options.on("--profiling", "Bundle a build that records a profile session (-Dgarnet_profile)") { profiling = true }
     end
-    output.puts Bundler.new(Builder.new(load_project(project_dir), target)).bundle(out_file, executable, force)
+    builder = Builder.new(load_project(project_dir), target)
+    builder.profiling = profiling
+    output.puts Bundler.new(builder).bundle(out_file, executable, force)
     0
   end
 

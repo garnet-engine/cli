@@ -92,6 +92,43 @@ describe Garnet::CLI::Project do
     ]
   end
 
+  it "compiles the profile session recorder into profiling builds" do
+    dir = File.tempname("garnet-profile-project")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "main.cr"), "")
+    File.write(File.join(dir, Garnet::CLI::Project::FILENAME), <<-JSON)
+      {"schema": 1, "name": "Kite", "app_id": "org.example.kite", "entry": "main.cr",
+       "targets": {"desktop": {"backend": "gl", "flags": ["-Dkite"]}, "browser": {"platform": "web"}}}
+      JSON
+    project = Garnet::CLI::Project.load(dir)
+    builder = Garnet::CLI::Builder.new(project, "desktop")
+    builder.variant(false).should eq "debug"
+    builder.variant(true).should eq "release"
+    builder.compile_arguments("main.cr", "out", true).should_not contain "-Dgarnet_profile"
+
+    builder.profiling = true
+    builder.variant(true).should eq "profile"
+    builder.build_flags.should eq ["-Dkite", "-Dgarnet_profile"]
+    arguments = builder.compile_arguments("main.cr", "out", true)
+    arguments.should contain "--release"
+    arguments.should contain "-Dgarnet_profile"
+    builder.default_output(true).should contain(File.join("build", "desktop-profile"))
+    builder.timings_path(true).should contain(File.join("build", "desktop-profile", "timings.json"))
+    builder.profile_session_path(Time.local(2026, 12, 4, 9, 30, 5)).should end_with(File.join("profiles", "desktop-20261204-093005.gprof"))
+
+    web = Garnet::CLI::Builder.new(project, "browser")
+    web.profiling = true
+    web.web_arguments(true, "/out").each_cons_pair.any? { |flag, value| flag == "--crystal-flag" && value == "-Dgarnet_profile" }.should be_true
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "accepts --session only with --profiling" do
+    errors = IO::Memory.new
+    Garnet::CLI.run(["run", "--session", "x.gprof"], IO::Memory.new, errors).should eq 2
+    errors.to_s.should contain "--session needs --profiling"
+  end
+
   it "passes a web target's settings to the web package's build" do
     dir = File.tempname("garnet-web-project")
     Dir.mkdir_p(File.join(dir, "assets"))
