@@ -110,6 +110,14 @@ No Gradle or Java code is involved:
   (`ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or
   `$ANDROID_HOME/ndk/*`), build-tools, a platform `android.jar`, Java (for
   `keytool` and `apksigner`), Perl (to configure OpenSSL) and `adb`.
+- Android builds also work from a Windows host. There the NDK and build tools
+  are `.exe`s, and `apksigner` runs as `java -jar lib\apksigner.jar`, because
+  Crystal won't run its `.bat` launcher directly. The Boehm GC and PCRE2 CMake builds use the
+  Ninja generator, found on `PATH` (Visual Studio's CMake tools include it)
+  or in the SDK's `cmake` packages. OpenSSL, which only games that use it
+  need, builds in [MSYS2](https://www.msys2.org)'s bash with its `perl` and
+  `make` (`pacman -S make perl`; `GARNET_MSYS2` overrides `C:\msys64`).
+  `garnet doctor android` checks Ninja and MSYS2 on Windows instead of Perl.
 
 ## Windows builds
 
@@ -124,16 +132,24 @@ Setup:
 1. Install [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/downloads/)
    with "Desktop development with C++" (the MSVC x64 tools and a Windows SDK),
    and [Crystal for Windows](https://crystal-lang.org/install/on_windows/).
-2. Download [GLFW 3.4](https://github.com/glfw/glfw/releases)
+2. Install GNU make (`choco install make`, or MSYS2's `make` on `PATH`). It
+   drives the make-based natives (stb_image, clipper, Spine, …) with MSVC's
+   `cl`. CMake comes with the Visual Studio C++ tools ("C++ CMake tools for
+   Windows"); it builds the audio, physics and Effekseer natives
+   (`cmake -P native/build.cmake`). For physics3d also install
+   [rustup](https://rustup.rs) with the `x86_64-pc-windows-msvc` toolchain,
+   and run `cargo` from cmd or PowerShell: in Git Bash, Git's
+   `/usr/bin/link.exe` shadows MSVC's linker.
+3. Download [GLFW 3.4](https://github.com/glfw/glfw/releases)
    (`glfw-3.4.bin.WIN64.zip`) and add its `lib-vc2022` folder to
    `CRYSTAL_LIBRARY_PATH`. Entries are `;`-separated, so start from the
    compiler's default, for example in Git Bash:
    `export CRYSTAL_LIBRARY_PATH="$(crystal env CRYSTAL_LIBRARY_PATH);C:\glfw-3.4.bin.WIN64\lib-vc2022"`.
-3. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
+4. Optionally add SDL3 (`SDL3-devel-<version>-VC.zip`, its `lib\x64`) for
    `garnet-platform-glfw/sdl_gamepads`, and the LunarG Vulkan SDK for Vulkan
    targets.
-4. Run `garnet doctor`. On Windows it checks MSVC's `cl.exe` and `link.exe`
-   (found with `vswhere`), the Windows SDK, GLFW's `glfw3dll.lib` and
+5. Run `garnet doctor`. On Windows it checks `make` and `cmake`, MSVC's
+   `cl.exe` and `link.exe` (found with `vswhere`), the Windows SDK, GLFW's `glfw3dll.lib` and
    `glfw3.dll`, and optionally SDL3 and the Vulkan SDK (`garnet doctor vulkan`).
 
 After linking, the build copies the DLLs the executable imports beside it.
@@ -145,8 +161,11 @@ any it cannot find. The folder can then be zipped and run on another
 machine that has the Visual C++ runtime.
 
 `CRYSTAL_PATH`, `GARNET_SHARD_PATH` and the output of `garnet env --plain`
-use `;` separators on Windows. Shard `postinstall` scripts run through
-`cmd.exe` there, so `make`-based natives need `make` on `PATH`.
+use `;` separators on Windows. `shards install` runs a shard's
+`postinstall` without a shell there, so a portable postinstall is one
+program with arguments, such as `make -C native` or
+`cmake -P native/build.cmake`. `garnet build` runs postinstalls through
+`cmd.exe`, which handles those and also `cd dir && make` chains.
 
 ## Editor profiles
 

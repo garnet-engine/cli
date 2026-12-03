@@ -5,6 +5,10 @@ module Garnet::CLI
     # `PATH`: `;` on Windows, where `:` follows drive letters, `:` elsewhere.
     PATH_SEPARATOR = Process::PATH_DELIMITER
 
+    # Whether the CLI runs on Windows; the default for helpers that take a
+    # `windows` argument so specs can check both hosts' behaviour.
+    WINDOWS = {{ flag?(:win32) }}
+
     # The file name of an executable: *path* with `.exe` on Windows, where
     # `crystal build -o name` writes `name.exe`, else *path* unchanged.
     def self.executable(path : String) : String
@@ -48,13 +52,21 @@ module Garnet::CLI
       {% end %}
     end
 
-    # Runs *command* through the host shell: `cmd.exe` on Windows (as
-    # `shards` runs postinstall scripts there), `/bin/sh` elsewhere.
+    # Runs *command* through the host shell: `cmd.exe` on Windows, `/bin/sh`
+    # elsewhere.
+    #
+    # On Windows `shards` runs postinstall scripts without a shell: the
+    # command line goes to `CreateProcess` as-is, so a portable postinstall
+    # is a single program with arguments (`make -C native`,
+    # `cmake -P native/build.cmake`). `cmd.exe` runs those the same way, and
+    # also runs the `cd dir && make` chains common in Unix-first shards. The
+    # line is handed over verbatim (`/s` strips the outer quotes), so quotes
+    # in it reach cmd.exe unescaped.
     def self.shell(command : String, chdir : String, env : Hash(String, String)? = nil,
                    output : IO | Process::Redirect = Process::Redirect::Inherit,
                    error : IO | Process::Redirect = Process::Redirect::Inherit) : Process::Status
       {% if flag?(:win32) %}
-        Process.run("cmd.exe", ["/d", "/s", "/c", command], chdir: chdir, env: env, output: output, error: error)
+        Process.run(%(cmd.exe /d /s /c "#{command}"), shell: true, chdir: chdir, env: env, output: output, error: error)
       {% else %}
         Process.run("/bin/sh", ["-c", command], chdir: chdir, env: env, output: output, error: error)
       {% end %}

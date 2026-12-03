@@ -10,6 +10,9 @@ describe Garnet::CLI::NativeBuilder do
     input.call("cargo build --locked --release --manifest-path native/Cargo.toml").should eq expected.call("native")
     input.call("cargo build --manifest-path=rust/Cargo.toml").should eq expected.call("rust")
     input.call("./configure && make").should eq expected.call(".")
+    input.call("cmake -P native/build.cmake").should eq expected.call("native")
+    input.call("cmake -P build.cmake").should eq expected.call(".")
+    input.call("cmake -DGARNET_RELEASE=ON -P native/scripts/build.cmake").should eq expected.call("native/scripts")
   end
 
   it "plans a step for each shard with a postinstall, in graph order" do

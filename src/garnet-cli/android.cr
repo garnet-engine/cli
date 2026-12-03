@@ -79,14 +79,107 @@ module Garnet::CLI
       File.join(ndk, "toolchains", "llvm", "prebuilt", host)
     end
 
-    # The NDK's clang for *api*.
-    def self.clang(ndk : String) : String
-      File.join(llvm(ndk), "bin", "clang")
+    # The NDK's clang (`clang.exe` on Windows hosts).
+    def self.clang(ndk : String, windows : Bool = Host::WINDOWS) : String
+      File.join(llvm(ndk), "bin", windows ? "clang.exe" : "clang")
+    end
+
+    # The NDK's `llvm-nm` (`llvm-nm.exe` on Windows hosts).
+    def self.nm(ndk : String, windows : Bool = Host::WINDOWS) : String
+      File.join(llvm(ndk), "bin", windows ? "llvm-nm.exe" : "llvm-nm")
+    end
+
+    # The files of the build tools APK packaging runs, by name. On Windows
+    # `aapt2` and `zipalign` are `.exe`s and `apksigner` is a batch file,
+    # which `Process` refuses to run (batch arguments go through cmd.exe's
+    # parsing), so its jar is listed and run on Java directly.
+    def self.build_tool_files(tools : String, windows : Bool = Host::WINDOWS) : Hash(String, String)
+      {
+        "aapt2"     => File.join(tools, windows ? "aapt2.exe" : "aapt2"),
+        "zipalign"  => File.join(tools, windows ? "zipalign.exe" : "zipalign"),
+        "apksigner" => windows ? File.join(tools, "lib", "apksigner.jar") : File.join(tools, "apksigner"),
+      }
+    end
+
+    # The command and leading arguments that run build tool *name* (see
+    # `build_tool_files`): a jar runs as `java -jar`, with the heap and stack
+    # sizes the SDK's own launcher scripts give it.
+    def self.build_tool_command(tools : String, name : String, env = ENV, windows : Bool = Host::WINDOWS) : {String, Array(String)}
+      file = build_tool_files(tools, windows)[name]
+      return {file, [] of String} unless file.ends_with?(".jar")
+      {jdk_tool("java", env, windows), ["-Xmx1024M", "-Xss1m", "-jar", file]}
+    end
+
+    # The JDK's *name* tool (`java`, `keytool`) from `JAVA_HOME` when it has
+    # one, else *name*, found on `PATH`.
+    def self.jdk_tool(name : String, env = ENV, windows : Bool = Host::WINDOWS) : String
+      home = env["JAVA_HOME"]?.presence
+      path = home.try { |dir| File.join(dir, "bin", windows ? "#{name}.exe" : name) }
+      path && File.file?(path) ? path : name
+    end
+
+    # Ninja for NDK CMake builds on Windows: on `PATH`, else the newest in
+    # the SDK's `cmake` packages (`sdkmanager "cmake;3.31.6"`).
+    def self.ninja(sdk : String?, windows : Bool = Host::WINDOWS) : String?
+      if found = Process.find_executable("ninja")
+        return found
+      end
+      package = sdk.try { |dir| newest(File.join(dir, "cmake")) } || return
+      path = File.join(package, "bin", windows ? "ninja.exe" : "ninja")
+      File.file?(path) ? path : nil
+    end
+
+    # Generator arguments for NDK CMake builds. On Windows hosts CMake's
+    # default generator is Visual Studio, which cannot target the NDK, so
+    # these select Ninja (*ninja*, see `Android.ninja`); elsewhere the
+    # default Makefiles generator works and none are added.
+    def self.cmake_generator(ninja : String?, windows : Bool = Host::WINDOWS) : Array(String)
+      return [] of String unless windows
+      ninja || raise Error.new("Android builds on Windows need Ninja: put ninja.exe on PATH, or run `sdkmanager \"cmake;3.31.6\"`")
+      ["-G", "Ninja", "-DCMAKE_MAKE_PROGRAM=#{ninja}"]
     end
 
     # The LLVM target triple for *api*, shared by Crystal and clang.
     def self.triple(api : Int32) : String
       "aarch64-linux-android#{api}"
+    end
+
+    # The versions the `pkg-config` stand-in reports (see
+    # `pkg_config_source`): those of the libraries the build compiles.
+    def self.pkg_config_versions : Hash(String, String)
+      openssl = OPENSSL_VERSION.lchop("openssl-")
+      {"bdw-gc" => GC_VERSION.lchop('v'), "libpcre2-8" => PCRE2_VERSION.lchop("pcre2-"), "libcrypto" => openssl, "libssl" => openssl}
+    end
+
+    # The source of the `pkg-config.exe` stand-in for cross-compiles on
+    # Windows hosts. Crystal's standard library asks `pkg-config` for
+    # library versions at compile time, for Boehm GC with a macro command
+    # that Windows hands to `CreateProcess` whole (`pkg-config "bdw-gc"
+    # --modversion || printf "0.0.0"`), so `pkg-config.exe` must exist and
+    # succeed. It answers `--modversion` with the version of the library the
+    # Android build compiles, prints nothing for other queries, and exits 0.
+    def self.pkg_config_source(versions : Hash(String, String) = pkg_config_versions) : String
+      <<-CRYSTAL
+        VERSIONS = #{versions.inspect}
+        if ARGV.includes?("--modversion")
+          name = ARGV.map(&.strip('"')).find { |argument| VERSIONS.has_key?(argument) }
+          puts VERSIONS[name] if name
+        end
+
+        CRYSTAL
+    end
+
+    # Flags cross-compiles on Windows hosts add. The standard library picks
+    # PCRE or PCRE2 for `Regex` with a macro-time shell command (`hash
+    # pkg-config && …`), which Windows can't run, so PCRE2 (the library this
+    # build compiles) is selected outright.
+    WINDOWS_COMPILE_FLAGS = ["-Duse_pcre2"]
+
+    # `PATH` for cross-compiles on Windows hosts: the `pkg-config` stand-in
+    # in *shim*, then MSYS2's tools (when *msys2* is installed), whose `sh`
+    # runs the OpenSSL bindings' macro-time version checks, then *path*.
+    def self.compile_path(shim : String, msys2 : String?, path : String?) : String
+      [shim, msys2.try { |root| File.join(root, "usr", "bin") }, path].compact.join(';')
     end
 
     # `crystal build` arguments that cross-compile *entry* to `<object>.o`.
@@ -98,11 +191,11 @@ module Garnet::CLI
 
     # CMake arguments that configure Boehm GC from *source* into *build* as a
     # static, position-independent library for the NDK.
-    def self.gc_arguments(source : String, build : String, ndk : String, api : Int32) : Array(String)
-      ["-S", source, "-B", build, "-DCMAKE_TOOLCHAIN_FILE=#{File.join(ndk, "build", "cmake", "android.toolchain.cmake")}",
-       "-DANDROID_ABI=#{ABI}", "-DANDROID_PLATFORM=android-#{api}", "-DCMAKE_BUILD_TYPE=Release",
-       "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF", "-Denable_large_config=ON",
-       "-Dbuild_cord=OFF", "-Dbuild_tests=OFF", "-Denable_docs=OFF"]
+    def self.gc_arguments(source : String, build : String, ndk : String, api : Int32, generator = [] of String) : Array(String)
+      generator + ["-S", source, "-B", build, "-DCMAKE_TOOLCHAIN_FILE=#{File.join(ndk, "build", "cmake", "android.toolchain.cmake")}",
+                   "-DANDROID_ABI=#{ABI}", "-DANDROID_PLATFORM=android-#{api}", "-DCMAKE_BUILD_TYPE=Release",
+                   "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF", "-Denable_large_config=ON",
+                   "-Dbuild_cord=OFF", "-Dbuild_tests=OFF", "-Denable_docs=OFF"]
     end
 
     # Static libraries the Crystal object needs beyond Boehm, from its
@@ -118,11 +211,11 @@ module Garnet::CLI
 
     # CMake arguments that configure PCRE2 (8-bit, with JIT) from *source*
     # into *build* as a static library for the NDK.
-    def self.pcre2_arguments(source : String, build : String, ndk : String, api : Int32) : Array(String)
-      ["-S", source, "-B", build, "-DCMAKE_TOOLCHAIN_FILE=#{File.join(ndk, "build", "cmake", "android.toolchain.cmake")}",
-       "-DANDROID_ABI=#{ABI}", "-DANDROID_PLATFORM=android-#{api}", "-DCMAKE_BUILD_TYPE=Release",
-       "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF", "-DPCRE2_BUILD_PCRE2_8=ON",
-       "-DPCRE2_SUPPORT_JIT=ON", "-DPCRE2_BUILD_PCRE2GREP=OFF", "-DPCRE2_BUILD_TESTS=OFF", "-DPCRE2_SUPPORT_UNICODE=ON"]
+    def self.pcre2_arguments(source : String, build : String, ndk : String, api : Int32, generator = [] of String) : Array(String)
+      generator + ["-S", source, "-B", build, "-DCMAKE_TOOLCHAIN_FILE=#{File.join(ndk, "build", "cmake", "android.toolchain.cmake")}",
+                   "-DANDROID_ABI=#{ABI}", "-DANDROID_PLATFORM=android-#{api}", "-DCMAKE_BUILD_TYPE=Release",
+                   "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF", "-DPCRE2_BUILD_PCRE2_8=ON",
+                   "-DPCRE2_SUPPORT_JIT=ON", "-DPCRE2_BUILD_PCRE2GREP=OFF", "-DPCRE2_BUILD_TESTS=OFF", "-DPCRE2_SUPPORT_UNICODE=ON"]
     end
 
     # OpenSSL `Configure` arguments for static arm64 Android libraries.
@@ -136,6 +229,57 @@ module Garnet::CLI
     def self.openssl_environment(ndk : String, path : String? = ENV["PATH"]?) : Hash(String, String)
       bin = File.join(llvm(ndk), "bin")
       {"ANDROID_NDK_ROOT" => ndk, "PATH" => path ? "#{bin}#{Host::PATH_SEPARATOR}#{path}" : bin}
+    end
+
+    # MSYS2, which builds OpenSSL for Android on Windows hosts (OpenSSL's
+    # Android build needs a POSIX shell, perl and make): `GARNET_MSYS2`,
+    # else `C:\msys64`, when it has `usr\bin\bash.exe`.
+    def self.msys2(env = ENV) : String?
+      root = env["GARNET_MSYS2"]?.presence || "C:\\msys64"
+      File.file?(File.join(root, "usr", "bin", "bash.exe")) ? root : nil
+    end
+
+    # What the MSYS2 at *root* lacks to build OpenSSL: `make`, `perl`, or
+    # the full perl's core modules (OpenSSL's Configure needs IPC::Cmd and
+    # with it Locale::Maketext::Simple, which a minimal perl-base lacks).
+    def self.msys2_missing(root : String) : Array(String)
+      missing = {"perl", "make"}.reject { |name| File.file?(File.join(root, "usr", "bin", "#{name}.exe")) }
+      modules = File.join(root, "usr", "share", "perl5", "core_perl", "Locale", "Maketext", "Simple.pm")
+      missing << "perl's core modules" if !missing.includes?("perl") && !File.file?(modules)
+      missing
+    end
+
+    # A Windows *path* as MSYS2 programs spell it: `C:\a\b` is `/c/a/b`.
+    def self.msys_path(path : String) : String
+      posix = path.gsub('\\', '/')
+      match = posix.match(/\A([A-Za-z]):\/?(.*)\z/) || return posix
+      "/#{match[1].downcase}/#{match[2]}"
+    end
+
+    # The shell script that builds OpenSSL's libraries in MSYS2's bash on
+    # Windows hosts, from the build directory. OpenSSL's Android
+    # configuration names the compiler `aarch64-linux-android<api>-clang`,
+    # which the Windows NDK only has as a `.cmd`, so *shims* holds a shell
+    # script of that name that runs the NDK's clang for the target.
+    def self.openssl_msys2_script(source : String, shims : String, api : Int32, jobs : Int32) : String
+      arguments = openssl_arguments(source, api)
+      arguments[0] = msys_path(arguments[0])
+      configure = arguments.map { |word| "'#{word}'" }.join(' ')
+      %(export PATH="#{msys_path(shims)}:$PATH" && perl #{configure} && make -j#{jobs} build_libs)
+    end
+
+    # The compiler shim *openssl_msys2_script* expects, as `{name, script}`.
+    def self.openssl_compiler_shim(api : Int32) : {String, String}
+      {"#{triple(api)}-clang", %(#!/bin/sh\nexec clang --target=#{triple(api)} "$@"\n)}
+    end
+
+    # The environment for *openssl_msys2_script*: MSYS2's tools, then the
+    # NDK's, first on `PATH` (MSYS2 converts it on startup), and the NDK in
+    # MSYS2's spelling, which OpenSSL compares against where clang is found.
+    def self.openssl_msys2_environment(msys2 : String, ndk : String, path : String? = ENV["PATH"]?) : Hash(String, String)
+      tools = [File.join(msys2, "usr", "bin"), File.join(llvm(ndk), "bin")]
+      tools << path if path
+      {"ANDROID_NDK_ROOT" => msys_path(ndk), "PATH" => tools.join(';'), "MSYSTEM" => "MSYS", "CHERE_INVOKING" => "1"}
     end
 
     # clang arguments that link `libmain.so`: the Crystal object, the

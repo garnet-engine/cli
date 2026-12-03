@@ -42,4 +42,12 @@ describe Garnet::CLI::Host do
       File.read(File.join(root, "dir", "out.txt")).strip.should eq "hi"
     end
   end
+
+  it "passes quoted arguments to the host shell unchanged" do
+    with_tree({"dir/x" => ""}) do |root|
+      status = Garnet::CLI::Host.shell(%(mkdir "with space" && cd "with space" && mkdir inner), chdir: File.join(root, "dir"))
+      status.success?.should be_true
+      Dir.exists?(File.join(root, "dir", "with space", "inner")).should be_true
+    end
+  end
 end

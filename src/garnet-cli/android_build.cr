@@ -43,18 +43,19 @@ module Garnet::CLI
       apk = File.expand_path(output || File.join(work, "#{project.executable}.apk"))
       builder.context.output.puts "garnet: building #{project.name} for Android (#{target.name}, #{release ? "release" : "debug"})"
       object = compile(work, release)
-      library = link(work, ndk, gc(ndk), object, libraries(ndk, object))
+      generator = Android.cmake_generator(Host::WINDOWS ? Android.ninja(sdk) : nil)
+      library = link(work, ndk, gc(ndk, generator), object, libraries(ndk, object, generator))
       package(work, tools, jar, library, apk, release)
       apk
     end
 
     # Builds Boehm GC for the NDK and returns `libgc.a`.
-    private def gc(ndk : String) : String
+    private def gc(ndk : String, generator : Array(String)) : String
       source = File.expand_path(ENV["GARNET_GC_SOURCE"]?.presence || fetch_gc)
       # One build per source tree, so switching GARNET_GC_SOURCE reconfigures.
       build = File.join(builder.context.state_dir, "android", "gc-#{Android::ABI}-#{target.min_sdk}-#{Digest::SHA256.hexdigest(source)[0, 8]}")
       unless File.file?(File.join(build, "CMakeCache.txt"))
-        builder.run!("cmake", Android.gc_arguments(source, build, ndk, target.min_sdk))
+        builder.run!("cmake", Android.gc_arguments(source, build, ndk, target.min_sdk, generator))
       end
       builder.run!("cmake", ["--build", build, "--target", "gc", "--parallel", ::System.cpu_count.to_s])
       File.join(build, "libgc.a")
@@ -77,24 +78,23 @@ module Garnet::CLI
 
     # Builds the static libraries the object needs besides Boehm (see
     # `Android.libraries`) and returns their archives, in link order.
-    private def libraries(ndk : String, object : String) : Array(String)
-      nm = File.join(Android.llvm(ndk), "bin", "llvm-nm")
+    private def libraries(ndk : String, object : String, generator : Array(String)) : Array(String)
       io = IO::Memory.new
-      status = Process.run(nm, ["-u", "-j", object], output: io, error: Process::Redirect::Inherit)
+      status = Process.run(Android.nm(ndk), ["-u", "-j", object], output: io, error: Process::Redirect::Inherit)
       raise Error.new("llvm-nm failed on #{object}") unless status.success?
       needs = Android.libraries(io.to_s.lines.map(&.strip))
       archives = [] of String
-      archives << pcre2(ndk) if needs.includes?("pcre2")
+      archives << pcre2(ndk, generator) if needs.includes?("pcre2")
       archives.concat(openssl(ndk, needs.includes?("ssl"))) if needs.includes?("crypto")
       archives
     end
 
     # Builds PCRE2 for the NDK and returns `libpcre2-8.a`.
-    private def pcre2(ndk : String) : String
+    private def pcre2(ndk : String, generator : Array(String)) : String
       source = fetch("pcre2", Android::PCRE2_REPOSITORY, Android::PCRE2_VERSION, "CMakeLists.txt")
       build = File.join(builder.context.state_dir, "android", "#{Android::PCRE2_VERSION}-#{Android::ABI}-#{target.min_sdk}")
       unless File.file?(File.join(build, "CMakeCache.txt"))
-        builder.run!("cmake", Android.pcre2_arguments(source, build, ndk, target.min_sdk))
+        builder.run!("cmake", Android.pcre2_arguments(source, build, ndk, target.min_sdk, generator))
       end
       builder.run!("cmake", ["--build", build, "--target", "pcre2-8-static", "--parallel", ::System.cpu_count.to_s])
       File.join(build, "libpcre2-8.a")
@@ -108,24 +108,61 @@ module Garnet::CLI
       crypto, ssl_library = File.join(build, "libcrypto.a"), File.join(build, "libssl.a")
       unless File.file?(crypto) && File.file?(ssl_library)
         Dir.mkdir_p(build)
-        environment = Android.openssl_environment(ndk)
         builder.context.output.puts "garnet: building OpenSSL for Android (once per workspace)"
-        status = Process.run("perl", Android.openssl_arguments(source, target.min_sdk), env: environment, chdir: build,
-          output: builder.context.output, error: builder.context.output)
-        raise Error.new("OpenSSL Configure failed") unless status.success?
-        status = Process.run("make", ["-j#{::System.cpu_count}", "build_libs"], env: environment, chdir: build,
-          output: builder.context.output, error: builder.context.output)
-        raise Error.new("Building OpenSSL failed") unless status.success?
+        Host::WINDOWS ? openssl_msys2(source, build, ndk) : openssl_posix(source, build, ndk)
       end
       ssl ? [ssl_library, crypto] : [crypto]
+    end
+
+    private def openssl_posix(source : String, build : String, ndk : String) : Nil
+      environment = Android.openssl_environment(ndk)
+      status = Process.run("perl", Android.openssl_arguments(source, target.min_sdk), env: environment, chdir: build,
+        output: builder.context.output, error: builder.context.output)
+      raise Error.new("OpenSSL Configure failed") unless status.success?
+      status = Process.run("make", ["-j#{::System.cpu_count}", "build_libs"], env: environment, chdir: build,
+        output: builder.context.output, error: builder.context.output)
+      raise Error.new("Building OpenSSL failed") unless status.success?
+    end
+
+    # OpenSSL's Android build needs a POSIX shell, perl and make, so on
+    # Windows hosts it runs in MSYS2's bash (see `Android.openssl_msys2_script`).
+    private def openssl_msys2(source : String, build : String, ndk : String) : Nil
+      msys2 = Android.msys2 || raise Error.new("Building OpenSSL for Android on Windows needs MSYS2 with perl and make " \
+                                               "(https://www.msys2.org, then `pacman -S make perl`); set GARNET_MSYS2 if it is not in C:\\msys64")
+      shims = File.join(build, "garnet-shims")
+      Dir.mkdir_p(shims)
+      name, script = Android.openssl_compiler_shim(target.min_sdk)
+      File.write(File.join(shims, name), script)
+      command = Android.openssl_msys2_script(source, shims, target.min_sdk, ::System.cpu_count.to_i)
+      status = Process.run(File.join(msys2, "usr", "bin", "bash.exe"), ["-c", command], env: Android.openssl_msys2_environment(msys2, ndk),
+        chdir: build, output: builder.context.output, error: builder.context.output)
+      raise Error.new("Building OpenSSL failed") unless status.success?
     end
 
     # Cross-compiles the game and returns the object file.
     private def compile(work : String, release : Bool) : String
       environment = builder.context.environment(builder.graph, File.join(builder.project_state, "cache", target.name))
       object = File.join(work, project.executable)
-      builder.run!("crystal", Android.crystal_arguments(builder.entry, object, target, release), environment)
+      arguments = Android.crystal_arguments(builder.entry, object, target, release)
+      if Host::WINDOWS
+        environment["PATH"] = Android.compile_path(pkg_config_shim, Android.msys2, ENV["PATH"]?)
+        arguments.concat(Android::WINDOWS_COMPILE_FLAGS)
+      end
+      builder.run!("crystal", arguments, environment)
       "#{object}.o"
+    end
+
+    # Builds the `pkg-config.exe` stand-in (see `Android.pkg_config_source`)
+    # once per source, and returns its directory.
+    private def pkg_config_shim : String
+      source = Android.pkg_config_source
+      dir = File.join(builder.context.state_dir, "android", "pkg-config-#{Digest::SHA256.hexdigest(source)[0, 8]}")
+      executable = File.join(dir, "pkg-config.exe")
+      return dir if File.file?(executable)
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "pkg-config.cr"), source)
+      builder.run!("crystal", ["build", File.join(dir, "pkg-config.cr"), "-o", executable])
+      dir
     end
 
     # Links `libmain.so` and returns it.
@@ -153,14 +190,20 @@ module Garnet::CLI
       manifest = target.manifest.try { |path| project.path(path) } || File.join(work, "AndroidManifest.xml")
       File.write(manifest, Android.manifest(project, target)) unless target.manifest
       base = File.join(work, "base.apk")
-      builder.run!(File.join(tools, "aapt2"), Android.aapt2_arguments(manifest, jar, assets, base))
+      builder.run!(*tool(tools, "aapt2", Android.aapt2_arguments(manifest, jar, assets, base)))
       unaligned = File.join(work, "unaligned.apk")
       Android.add_library(base, library, unaligned)
       aligned = File.join(work, "aligned.apk")
-      builder.run!(File.join(tools, "zipalign"), ["-f", "-p", "4", unaligned, aligned])
+      builder.run!(*tool(tools, "zipalign", ["-f", "-p", "4", unaligned, aligned]))
       Dir.mkdir_p(File.dirname(apk))
-      builder.run!(File.join(tools, "apksigner"), Android.apksigner_arguments(keystore(release), aligned, apk))
+      builder.run!(*tool(tools, "apksigner", Android.apksigner_arguments(keystore(release), aligned, apk)))
       builder.context.output.puts "garnet: wrote #{apk}"
+    end
+
+    # The command and arguments that run build tool *name* with *arguments*.
+    private def tool(tools : String, name : String, arguments : Array(String)) : {String, Array(String)}
+      command, leading = Android.build_tool_command(tools, name)
+      {command, leading + arguments}
     end
 
     # Copies the game's files into `assets/` with the index the host reads.
@@ -193,7 +236,7 @@ module Garnet::CLI
       path = File.join(builder.project_state, "android", "debug.keystore")
       unless File.file?(path)
         Dir.mkdir_p(File.dirname(path))
-        builder.run!("keytool", Android.keytool_arguments(path))
+        builder.run!(Android.jdk_tool("keytool"), Android.keytool_arguments(path))
       end
       Android.debug_keystore(path)
     end
