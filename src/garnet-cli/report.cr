@@ -42,6 +42,20 @@ module Garnet::CLI
       problems
     end
 
+    # Compiler and build warnings in *log*: `Warning: ...` lines the
+    # compiler prints and `garnet: warning: ...` lines from the build.
+    def self.warnings(log : String) : Array(Problem)
+      problems = [] of Problem
+      log.each_line do |line|
+        if match = line.match(/\AWarning: (.+)\z/)
+          problems << Problem.new("compile_warning", match[1].strip)
+        elsif match = line.match(/\Agarnet: warning: (.+)\z/)
+          problems << Problem.new("build_warning", match[1].strip)
+        end
+      end
+      problems.uniq
+    end
+
     # The last *bytes* of *text*, for logs in JSON results.
     def self.tail(text : String, bytes = 4096) : String
       text.bytesize <= bytes ? text : text.byte_slice(text.bytesize - bytes, bytes).scrub

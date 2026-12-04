@@ -21,6 +21,10 @@ first use. See `docs/getting-started.md` for the workflow and
 | `src/garnet-cli/build.cr`, `bundle.cr`, `doctor.cr`, `scaffold.cr` | commands, including the generated game and editor runners `garnet scene` and `garnet asset` (headless scene and asset commands run in the editor build) |
 | `src/garnet-cli/editor_profile.cr`, `editor_session.cr` | editor role profiles and the `garnet edit` session: last good editor, crash fallback and restart loop |
 | `src/garnet-cli/timings.cr` | compile timings from `crystal build --stats` |
+| `src/garnet-cli/build_profile.cr` | saved build profiles (`release/profiles/<id>.profile.json`): parsing, validation, content rules, JSON Schema |
+| `src/garnet-cli/prerequisites.cr` | per-profile prerequisite checks with domain codes and fix-it hints |
+| `src/garnet-cli/build_record.cr` | the build history (`.garnet/release/builds/<id>/`): reports, logs and size reports |
+| `src/garnet-cli/profile_build.cr` | `garnet build --profile`: checks, builds, packages, archives and records; `garnet run --build` |
 | `templates/new/` | files written by `garnet new` |
 
 `garnet build --timings` records how long each compiler phase took, the
@@ -64,6 +68,82 @@ copied. The editor's **Pull Profile Sessions from Device** command and the
 handler file. crystalline (the editor Code mode's language server) needs it
 to know what to type-check. The game's dependencies stay in
 `garnet.project.json`; a project `shard.yml` only adds the shards it lists.
+
+## Build profiles
+
+A build profile is a saved, named way to build a game for release:
+`release/profiles/<id>.profile.json` at the project root (outside the asset
+roots, so it never ships). The editor's Release mode edits the same files,
+and CI builds them with the same command, so a profile builds identically
+everywhere.
+
+```json
+{
+  "schema": 1,
+  "label": "macOS",
+  "target": "desktop",
+  "os": "macos",
+  "backend": "metal",
+  "scene": "title",
+  "variant": "demo",
+  "configuration": "release",
+  "profiling": false,
+  "defines": ["-Dsteam"],
+  "content": {"include": ["**"], "exclude": ["dev/**", "**/*.psd"], "compression": "platform"},
+  "output": {"package": true, "archive": "zip", "directory": "dist/macos"}
+}
+```
+
+Only `target`, a `garnet.project.json` target, is required. `os` (desktop:
+`macos`, `windows`, `linux`; default the host), `device` (iOS: `device` or
+`simulator`) and `backend` override the target. `scene` is the startup
+scene, compiled in as `GARNET_BUILD_SCENE`; `GARNET_SCENE` still overrides
+it at run time. `variant` adds `-Dgarnet_variant_<name>`. `content` globs
+are relative to each asset root; `compression: "none"` ships source assets
+without importing them. `output.package` makes a macOS `.app` or, on
+Windows and Linux, a folder with the executable, its DLLs, the content and
+a `garnet.project.json` the engine finds beside the executable. Without it
+the output is the bare executable. Output defaults to
+`.garnet/release/output/<id>/`. `garnet release schema` prints the JSON
+Schema.
+
+```sh
+garnet release new mac --target desktop --label macOS
+garnet release list | show mac | check mac
+garnet build --profile mac [--validate] [--json]
+garnet release history [mac]
+garnet release report BUILD
+garnet run --build BUILD
+garnet run --profile mac --profiling [--session FILE]
+```
+
+`garnet release check` runs the profile's prerequisite checks: host OS,
+Crystal, the output folder, the startup scene, GLFW, the Vulkan SDK,
+Visual Studio and the Windows SDK, Xcode, the iOS SDK, signing identities,
+provisioning profiles and entitlements, the Android SDK, NDK, Java and
+keystore, and emsdk. Each check has a domain code (`unsupported_host`,
+`missing_toolchain`, `missing_sdk`, `missing_library`, `missing_signing_identity`, `missing_provisioning_profile`, `missing_entitlements`,
+`missing_permission`, `unknown_scene`, `unsigned`) and a fix-it hint. A
+failing error check blocks a build, which is recorded as `blocked`.
+
+`garnet build --profile` records every build in
+`.garnet/release/builds/<build>/`: `build.log` and `report.json` (status,
+duration, source-linked compiler problems, warnings, the checks, a size
+report by code and asset kind, compiler timings and the command that
+reproduces it). `--validate` checks prerequisites and type-checks the game
+for the profile's platform (`crystal build --no-codegen`, cross-targeting
+iOS, Android and web) without writing anything. `--build-id` names the
+record (the editor uses it to follow a build it started).
+
+Desktop builds only compile for the host OS: build Windows and Linux
+profiles on those machines or CI runners. iOS builds sign with
+`GARNET_IOS_SIGN_IDENTITY`, `GARNET_IOS_PROVISION` and
+`GARNET_IOS_ENTITLEMENTS` (simulator builds sign ad hoc), and fetch Boehm GC
+into `.garnet/ios/` unless `GARNET_IOS_GC_SOURCE` names a checkout. macOS
+packages sign with `GARNET_MACOS_SIGN_IDENTITY` (ad hoc without it).
+`garnet run --build` runs desktop builds here, installs iOS builds on the
+booted simulator (`simctl`) or a connected device (`devicectl`), Android
+builds over `adb`, and serves web builds locally.
 
 ## Bundles
 

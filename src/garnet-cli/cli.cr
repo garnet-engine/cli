@@ -8,6 +8,7 @@ require "./report"
 require "./project_schema"
 require "./l10n"
 require "./bake"
+require "./profile_build"
 require "./profile_pull"
 
 module Garnet::CLI
@@ -21,6 +22,11 @@ module Garnet::CLI
       run [--target T] [--release] [--profiling [--session FILE]] [-- ARGS]
                                             --profiling records a profile session (default
                                             .garnet/profiles/<target>-<time>.gprof)
+      run --profile ID [--profiling [--session FILE]] [--build-id BUILD] [-- ARGS]
+                                            Build profile ID, then run it (desktop here, iOS in
+                                            the booted simulator, Android over adb, web served)
+      run --build BUILD [--session FILE] [-- ARGS]
+                                            Run a recorded build from the history
       edit [--target T] [--release] [--profile NAME] [SCENE] [-- ARGS]
                                             Open the editor; NAME is one of editor.profiles
                                             (default editor.profile). Falls back to the last
@@ -48,6 +54,15 @@ module Garnet::CLI
       build [--target T] [--release] [--profiling] [-o FILE] [--json] [--timings]
                                             --profiling: release build with the profile
                                             session recorder (-Dgarnet_profile)
+      build --profile ID [--validate] [--profiling] [--build-id BUILD] [--json]
+                                            Build saved profile release/profiles/ID.profile.json
+                                            and record it in .garnet/release/builds; --validate
+                                            checks prerequisites and type-checks only; --json
+                                            prints the build report
+      release list | show ID | new ID [--target T] [--label L] | check ID |
+              history [ID] | report [BUILD] [--profile ID] | schema   [--json]
+                                            Saved build profiles, their prerequisites (with
+                                            fix-it hints) and the build history and reports
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]
       profile pull [--platform android|ios|ios-simulator] [--device ID] [--out DIR] [--latest] [--json]
@@ -127,6 +142,7 @@ module Garnet::CLI
       0
     when "new"      then new_project(arguments, output)
     when "build"    then build(arguments, output)
+    when "release"  then release(arguments, output)
     when "run"      then run_project(arguments)
     when "edit"     then edit_project(arguments)
     when "scene"    then scene(arguments)
@@ -204,6 +220,9 @@ module Garnet::CLI
     json = false
     timings = false
     profiling = false
+    profile_id = nil
+    validate = false
+    build_id = nil
     parse(arguments, "garnet build [--target T] [--release] [--profiling] [-o FILE] [--json] [--timings]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
@@ -212,7 +231,17 @@ module Garnet::CLI
       options.on("-o FILE", "--output FILE", "Output path") { |value| out_file = value }
       options.on("--json", "Print one JSON result, with compiler errors by file, line and column") { json = true }
       options.on("--timings", "Record each compiler phase's time and memory to timings.json") { timings = true }
+      options.on("--profile ID", "Build saved profile ID") { |value| profile_id = value }
+      options.on("--validate", "With --profile: check prerequisites and type-check only") { validate = true }
+      options.on("--build-id BUILD", "With --profile: the history id to record the build as") { |value| build_id = value }
     end
+    if name = profile_id
+      if target || release && !profiling || out_file || timings
+        raise OptionParser::InvalidOption.new("--profile sets the target, configuration and output; drop --target, --release, -o and --timings")
+      end
+      return build_profile(load_project(project_dir), name, validate, profiling, build_id, json, output)
+    end
+    raise OptionParser::InvalidOption.new("--validate and --build-id need --profile") if validate || build_id
     return build_json(project_dir, target, release, out_file, output, timings, profiling) if json
     builder = Builder.new(load_project(project_dir), target)
     builder.timings = timings
@@ -222,6 +251,107 @@ module Garnet::CLI
   end
 
   PROFILING_HELP = "Optimised build that records a profile session (-Dgarnet_profile)"
+
+  # `garnet build --profile ID`: builds a saved profile and records it.
+  # Prints the output path, or with *json* the report. Exits 1 unless the
+  # build succeeded.
+  private def self.build_profile(project : Project, id : String, validate : Bool, profiling : Bool, build_id : String?,
+                                 json : Bool, output : IO) : Int32
+    profile = BuildProfile.load(project, id)
+    profile = profile.with_profiling if profiling
+    report = ProfileBuild.new(project, profile, validate: validate, id: build_id, output: json ? IO::Memory.new : STDERR).run
+    if json
+      output.puts report.to_json
+    elsif report.succeeded?
+      output.puts validate ? "#{profile.id}: validated (build #{report.id})" : report.output
+    else
+      report.problems.each { |problem| output.puts problem_line(problem) }
+    end
+    report.succeeded? ? 0 : 1
+  end
+
+  private def self.problem_line(problem : Report::Problem) : String
+    where = problem.file.try { |file| "#{file}:#{problem.line}:#{problem.column}: " } || ""
+    "#{where}#{problem.code}: #{problem.message}"
+  end
+
+  # `garnet release ...`: saved build profiles and the build history.
+  private def self.release(arguments, output) : Int32
+    project_dir = nil
+    json = false
+    target = nil
+    label = nil
+    for_profile = nil
+    rest = parse(arguments, "garnet release list | show ID | new ID | check ID | history [ID] | report [BUILD] | schema") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--json", "Print JSON") { json = true }
+      options.on("--target NAME", "new: the project target") { |value| target = value }
+      options.on("--label TEXT", "new: the name shown in the editor") { |value| label = value }
+      options.on("--profile ID", "report: the newest build of profile ID") { |value| for_profile = value }
+    end
+    command = rest.shift? || raise Error.new("garnet release needs a command: list, show, new, check, history, report or schema")
+    return (output.puts BuildProfile.schema.to_pretty_json; 0) if command == "schema"
+    project = load_project(project_dir)
+    case command
+    when "list"
+      rows = BuildProfile.ids(project).map do |id|
+        profile = BuildProfile.load(project, id)
+        {"id" => JSON::Any.new(id), "label" => JSON::Any.new(profile.label), "target" => JSON::Any.new(profile.target),
+         "platform" => JSON::Any.new(profile.platform(project)), "valid" => JSON::Any.new(true)}
+      rescue error : ProfileError
+        {"id" => JSON::Any.new(id), "valid" => JSON::Any.new(false), "problems" => JSON.parse(error.problems.to_json)}
+      end
+      if json
+        output.puts rows.to_json
+      else
+        rows.each { |row| output.puts row["valid"].as_bool ? "#{row["id"]}\t#{row["label"]}\t#{row["target"]} (#{row["platform"]})" : "#{row["id"]}\tinvalid" }
+      end
+      0
+    when "show"
+      id = rest.shift? || raise Error.new("garnet release show needs a profile id")
+      output.puts BuildProfile.load(project, id).to_json
+      0
+    when "new"
+      id = rest.shift? || raise Error.new("garnet release new needs a profile id")
+      output.puts BuildProfile.create(project, id, target, label)
+      0
+    when "check"
+      id = rest.shift? || raise Error.new("garnet release check needs a profile id")
+      profile = BuildProfile.load(project, id)
+      root = Context.root(project.dir, project) rescue nil
+      checks = Prerequisites.new(project, profile, workspace_root: root).checks
+      if json
+        output.puts({"profile" => id, "ready" => Prerequisites.ready?(checks), "checks" => checks}.to_json)
+      else
+        checks.each do |check|
+          mark = check.ok ? "ok  " : (check.severity == "error" ? "FAIL" : "warn")
+          output.puts "[#{mark}] #{check.name}: #{check.message}"
+          output.puts "       #{check.code}: #{check.hint}" if !check.ok && check.hint
+        end
+      end
+      Prerequisites.ready?(checks) ? 0 : 1
+    when "history"
+      reports = BuildRecord.ids(project, rest.shift?).compact_map { |id| BuildRecord.report?(project, id) }
+      if json
+        output.puts reports.to_json
+      else
+        reports.each { |report| output.puts "#{report.id}\t#{report.status}\t#{report.seconds}s\t#{report.output}" }
+      end
+      0
+    when "report"
+      report = if id = rest.shift?
+                 BuildRecord.report(project, id)
+               else
+                 BuildRecord.latest(project, for_profile) || raise Error.new("No recorded builds#{for_profile.try { |name| " of #{name}" }}")
+               end
+      output.puts json ? report.to_json : report.to_pretty_json
+      report.succeeded? ? 0 : 1
+    else
+      raise Error.new("Unknown garnet release command #{command.inspect}")
+    end
+  rescue error : ProfileError
+    raise Error.new(error.message || "Invalid build profile")
+  end
 
   # `garnet build --json`: build output is captured and summarized as
   # `{success, project, target, release, profiling, output | problems, log}`.
@@ -272,17 +402,52 @@ module Garnet::CLI
     release = false
     profiling = false
     session = nil
+    profile_id = nil
+    build_id = nil
+    record_id = nil
     parse(own, "garnet run [--target T] [--release] [--profiling [--session FILE]] [-- ARGS]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
       options.on("--release", "Optimised build") { release = true }
       options.on("--profiling", PROFILING_HELP) { release = profiling = true }
       options.on("--session FILE", "Where --profiling writes the session") { |value| session = value }
+      options.on("--profile ID", "Build saved profile ID, then run it") { |value| profile_id = value }
+      options.on("--build BUILD", "Run recorded build BUILD") { |value| build_id = value }
+      options.on("--build-id BUILD", "With --profile: the history id to record the build as") { |value| record_id = value }
+    end
+    if profile_id || build_id
+      raise OptionParser::InvalidOption.new("--profile and --build exclude --target and --release") if target || release && !profiling
+      raise OptionParser::InvalidOption.new("--build-id needs --profile") if record_id && !profile_id
+      return run_recorded(load_project(project_dir), profile_id, build_id, profiling, session, program, record_id)
     end
     raise OptionParser::InvalidOption.new("--session needs --profiling") if session && !profiling
     builder = Builder.new(load_project(project_dir), target)
     builder.profiling = profiling
     builder.run(program, release, session)
+  end
+
+  # `garnet run --profile ID` (build, then run) or `--build BUILD` (run a
+  # recorded build). A profiling build records its session.
+  private def self.run_recorded(project : Project, profile_id : String?, build_id : String?, profiling : Bool,
+                                session : String?, program : Array(String), record_id : String? = nil) : Int32
+    report = if id = build_id
+               raise OptionParser::InvalidOption.new("--build runs a recorded build; drop --profiling") if profiling
+               BuildRecord.report(project, id)
+             else
+               profile = BuildProfile.load(project, profile_id || raise Error.new("garnet run needs --profile or --build"))
+               profile = profile.with_profiling if profiling
+               ProfileBuild.new(project, profile, id: record_id).run
+             end
+    unless report.succeeded?
+      report.problems.each { |problem| STDERR.puts problem_line(problem) }
+      return 1
+    end
+    if report.profiling? && report.platform == "desktop"
+      session ||= File.join(Context.ignored_dir(project.path(".garnet")), "profiles", "#{report.profile}-#{Time.local.to_s("%Y%m%d-%H%M%S")}.gprof")
+    elsif session
+      raise OptionParser::InvalidOption.new("--session needs a profiling desktop build")
+    end
+    Launcher.new(project, report).run(program, session.try { |path| File.expand_path(path) })
   end
 
   private def self.edit_project(arguments) : Int32

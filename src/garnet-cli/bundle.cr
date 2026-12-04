@@ -308,7 +308,11 @@ module Garnet::CLI
 
     private def stage_assets(project : Project, resources : String) : Nil
       return if project.assets_embedded
+      rules = @builder.content_rules
       if manifest = project.asset_manifest
+        if rules && !rules.default?
+          @builder.context.output.puts "garnet: warning: content rules don't apply to #{manifest}; it lists the assets that ship"
+        end
         root = project.asset_roots.first? || raise Error.new("assets.manifest needs an assets.roots entry holding the files it lists")
         content = @builder.context.shard("garnet-content")
         graph = @builder.context.graph([content])
@@ -322,7 +326,10 @@ module Garnet::CLI
           source = project.path(asset_root)
           destination = File.join(resources, File.basename(asset_root))
           Bundler.copy_tree(source, destination)
-          stage_imports(source, destination) if Bundler.tracked?(source)
+          stage_imports(source, destination) if Bundler.tracked?(source) && rules.try(&.compression) != "none"
+          next unless rules
+          removed = rules.filter(destination)
+          @builder.context.output.puts "garnet: content rules left out #{removed.size} files of #{asset_root}" unless removed.empty?
         end
       end
     end
