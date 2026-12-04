@@ -1,4 +1,7 @@
 require "garnet-scene-data/runtime"
+# Colliders, rigid bodies and trigger zones: DefaultPlugins installs the
+# physics plugins when this is loaded.
+require "garnet-physics3d-scene/scene_data"
 
 module __MODULE__
   # Tracks greetings fired by trigger zones in scenes/main.scene.json.

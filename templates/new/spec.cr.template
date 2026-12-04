@@ -11,7 +11,9 @@ describe __MODULE__ do
       end
     )
     world.add_plugin(__MODULE__::GamePlugin.new)
-    world.frame(1_f32 / 60_f32)
+    # Trigger zones are physics sensors: give the player's overlap a fixed
+    # step to register.
+    3.times { world.frame(1_f32 / 60_f32) }
 
     log = world.resource(__MODULE__::GreetingLog)
     log.messages.should eq(["Welcome to __NAME__!"])
