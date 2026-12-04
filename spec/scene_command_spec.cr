@@ -35,6 +35,13 @@ describe "garnet asset" do
     errors = IO::Memory.new
     Garnet::CLI.run(["asset"], IO::Memory.new, errors).should eq(1)
     errors.to_s.should contain("garnet asset needs a command")
+    errors.to_s.should contain("problems [QUERY] or migrate")
+  end
+
+  it "lists the asset library commands in the usage" do
+    {"find QUERY", "operations FILE [--dry-run] [--revision N]", "problems [QUERY]", "migrate;"}.each do |text|
+      Garnet::CLI::USAGE.should contain(text)
+    end
   end
 
   it "passes the asset command's options through to the editor build" do
