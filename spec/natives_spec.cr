@@ -1,6 +1,25 @@
 require "./spec_helper"
 
 describe Garnet::CLI::NativeBuilder do
+  it "points cargo at MSVC's link.exe when an MSVC environment is loaded" do
+    tools = File.join("C:", "VC", "Tools", "MSVC", "14.52")
+    x64 = File.join(tools, "bin", "Hostx64", "x64", "link.exe")
+    arm64 = File.join(tools, "bin", "Hostx64", "arm64", "link.exe")
+    exists = ->(path : String) { path == x64 || path == arm64 }
+    linkers = Garnet::CLI::NativeBuilder.msvc_linkers({"VCToolsInstallDir" => tools}, exists)
+    linkers.should eq({
+      "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"  => x64,
+      "CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER" => arm64,
+    })
+  end
+
+  it "leaves cargo's linker alone without MSVC or when one is already set" do
+    exists = ->(_path : String) { true }
+    Garnet::CLI::NativeBuilder.msvc_linkers({} of String => String, exists).should be_empty
+    set = {"VCToolsInstallDir" => "C:/VC", "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER" => "mine.exe"}
+    Garnet::CLI::NativeBuilder.msvc_linkers(set, exists).keys.should eq(["CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER"])
+  end
+
   it "finds the input directory of common postinstall commands" do
     input = ->(command : String) { Garnet::CLI::NativeBuilder.input_dir(command, "/s") }
     expected = ->(relative : String) { File.expand_path(relative, "/s") }
