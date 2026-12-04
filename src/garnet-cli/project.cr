@@ -95,6 +95,14 @@ module Garnet::CLI
     def min_sdk : Int32
       deployment_target.to_i? || MINIMUM_ANDROID_API
     end
+
+    # A copy of this target with *backend*, *flags* and *preload* in place
+    # of its own, for a build profile's renderer, variant, defines and
+    # filtered web content.
+    def with(*, backend : String = @backend, flags : Array(String) = @flags, preload : Array(String) = @preload) : ProjectTarget
+      ProjectTarget.new(@name, @platform, backend, @entry, @dependencies, flags, @link_flags, @info_plist, @host, @frameworks,
+        @link, @deployment_target, preload, @title, @shell, @target_sdk, @orientation, @manifest)
+    end
   end
 
   # A garnet.project.json: what a game is, where its code and content live,

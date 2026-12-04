@@ -5,6 +5,7 @@ require "./editor_session"
 require "./android_build"
 require "./windows_runtime"
 require "./requires"
+require "./build_profile"
 
 module Garnet::CLI
   # Compiles a project target, runs it, and runs its specs.
@@ -16,6 +17,21 @@ module Garnet::CLI
     def initialize(@project : Project, target : String? = nil, @context : Context = Context.open(project))
       @target = project.target(target)
     end
+
+    # A builder for *target* as given, such as a build profile's resolved
+    # target (see `BuildProfile#resolve`).
+    def initialize(@project : Project, @target : ProjectTarget, @context : Context = Context.open(project))
+    end
+
+    # Variables added to the environment of every command the build runs,
+    # such as `GARNET_BUILD_SCENE` for a build profile's startup scene.
+    getter environment_overrides = {} of String => String
+
+    # Which assets packages ship (see `ContentRules`); nil ships them all as imported.
+    property content_rules : ContentRules? = nil
+
+    # iOS: build for the simulator rather than a device.
+    property? ios_simulator = false
 
     @graph : DependencyGraph?
 
@@ -309,7 +325,7 @@ module Garnet::CLI
     # Builds the target and returns the executable (for iOS, the .app; for
     # the web, the page's directory; for Android, the signed .apk).
     def build(release : Bool = false, output : String? = nil) : String
-      return build_ios(release, output) if target.ios?
+      return build_ios(release, output, ios_simulator?) if target.ios?
       return build_web(release, output) if target.web?
       return AndroidBuild.new(self).build(release, output) if target.android?
       output = Host.executable(File.expand_path(output || default_output(release)))
@@ -510,17 +526,18 @@ module Garnet::CLI
                       "run `garnet doctor web` to check the toolchain")
     end
 
-    def build_ios(release : Bool, output : String?) : String
+    def build_ios(release : Bool, output : String?, simulator : Bool = false) : String
       {% unless flag?(:darwin) %}
         raise Error.new("iOS builds require macOS and Xcode")
       {% end %}
-      gc = ENV["GARNET_IOS_GC_SOURCE"]? || raise Error.new("Set GARNET_IOS_GC_SOURCE to a Boehm GC source tree for iOS builds")
-      work = File.join(project_state, "build", "#{target.name}-#{variant(release)}")
+      gc = ENV["GARNET_IOS_GC_SOURCE"]?.presence || fetch_checkout("ios", "bdwgc", Android::GC_REPOSITORY, Android::GC_VERSION, "CMakeLists.txt")
+      work = File.join(project_state, "build", "#{target.name}-#{simulator ? "simulator-" : ""}#{variant(release)}")
       Dir.mkdir_p(work)
       app = File.expand_path(output || File.join(work, "#{project.executable}.app"))
       deployment = target.deployment_target
+      sdk_name = Builder.ios_sdk(simulator)
       run!("cmake", ["-S", File.expand_path(gc), "-B", File.join(work, "gc"), "-DCMAKE_SYSTEM_NAME=iOS",
-                     "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=#{deployment}",
+                     "-DCMAKE_OSX_SYSROOT=#{sdk_name}", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=#{deployment}",
                      "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-Denable_large_config=ON", "-Dbuild_cord=OFF",
                      "-Dbuild_tests=OFF", "-Denable_docs=OFF"])
       run!("cmake", ["--build", File.join(work, "gc"), "--target", "gc", "--parallel", ::System.cpu_count.to_s])
@@ -531,14 +548,14 @@ module Garnet::CLI
         "CRYSTAL_CACHE_DIR" => ENV["CRYSTAL_CACHE_DIR"]? || File.join(work, "crystal-cache"),
       }
       object = File.join(work, project.executable)
-      arguments = ["build", entry, "--cross-compile", "--target", "aarch64-apple-ios#{deployment}",
+      arguments = ["build", entry, "--cross-compile", "--target", Builder.ios_triple("aarch64", deployment, simulator),
                    "-Ddarwin", "-Dunix", "-Dios", target.backend_flag, "-o", object]
       arguments << "--release" if release
       arguments.concat(build_flags)
       run!("crystal", arguments, environment)
       Dir.mkdir_p(app)
-      sdk = capture("xcrun", ["--sdk", "iphoneos", "--show-sdk-path"]).strip
-      link = ["--sdk", "iphoneos", "clang", "-target", "arm64-apple-ios#{deployment}", "-fobjc-arc", "-isysroot", sdk,
+      sdk = capture("xcrun", ["--sdk", sdk_name, "--show-sdk-path"]).strip
+      link = ["--sdk", sdk_name, "clang", "-target", Builder.ios_triple("arm64", deployment, simulator), "-fobjc-arc", "-isysroot", sdk,
               "#{object}.o", project.path(target.host.not_nil!), File.join(work, "gc", "libgc.a")]
       {"UIKit", "QuartzCore", "Metal", "Foundation"}.each { |framework| link << "-framework" << framework }
       target.frameworks.each { |framework| link << "-framework" << framework }
@@ -548,7 +565,85 @@ module Garnet::CLI
       plist = File.read(project.path(target.info_plist.not_nil!))
       File.write(File.join(app, "Info.plist"), Bundler.add_usage_descriptions(plist, project))
       run!("plutil", ["-lint", File.join(app, "Info.plist")])
+      sign_ios(app, simulator)
       app
+    end
+
+    # The Xcode SDK of iOS builds: `iphonesimulator` or `iphoneos`.
+    def self.ios_sdk(simulator : Bool) : String
+      simulator ? "iphonesimulator" : "iphoneos"
+    end
+
+    # The target triple of iOS builds for *arch* (`aarch64` for Crystal,
+    # `arm64` for clang).
+    def self.ios_triple(arch : String, deployment : String, simulator : Bool) : String
+      "#{arch}-apple-ios#{deployment}#{simulator ? "-simulator" : ""}"
+    end
+
+    # Signs an iOS *app*: with `GARNET_IOS_SIGN_IDENTITY` (embedding the
+    # `GARNET_IOS_PROVISION` profile and `GARNET_IOS_ENTITLEMENTS` when
+    # set), else ad hoc for the simulator. A device app without an identity
+    # stays unsigned, as `garnet-release` signs it later.
+    def sign_ios(app : String, simulator : Bool, env = ENV) : Nil
+      identity = env["GARNET_IOS_SIGN_IDENTITY"]?.presence
+      return run!("codesign", ["--force", "--sign", "-", app]) if identity.nil? && simulator
+      unless identity
+        context.output.puts "garnet: the iOS app is unsigned; set GARNET_IOS_SIGN_IDENTITY and GARNET_IOS_PROVISION to sign it"
+        return
+      end
+      if provision = env["GARNET_IOS_PROVISION"]?.presence
+        File.copy(File.expand_path(provision), File.join(app, "embedded.mobileprovision"))
+      end
+      arguments = ["--force", "--sign", identity, "--timestamp=none"]
+      env["GARNET_IOS_ENTITLEMENTS"]?.presence.try { |file| arguments << "--entitlements" << File.expand_path(file) }
+      run!("codesign", arguments + [app])
+    end
+
+    # Clones release *version* of *repository* into the workspace state
+    # under *group* once (such as Boehm GC for iOS and Android builds) and
+    # returns its directory; *marker* is a file the checkout has.
+    def fetch_checkout(group : String, name : String, repository : String, version : String, marker : String) : String
+      dir = File.join(context.state_dir, group, version.starts_with?(name) ? version : "#{name}-#{version}")
+      return dir if File.file?(File.join(dir, marker))
+      FileUtils.rm_rf(dir)
+      Dir.mkdir_p(File.dirname(dir))
+      run!("git", ["clone", "--quiet", "--depth", "1", "--branch", version, repository, dir])
+      dir
+    end
+
+    # The `crystal build --no-codegen` arguments that type-check this
+    # target's program as its build would compile it, without generating
+    # code or linking: a validation build.
+    def check_arguments(release : Bool) : Array(String)
+      arguments = ["build", entry, "--no-codegen", "-f", "json"]
+      case target.platform
+      when "ios"
+        arguments.concat(["--cross-compile", "--target", Builder.ios_triple("aarch64", target.deployment_target, ios_simulator?),
+                          "-Ddarwin", "-Dunix", "-Dios"])
+      when "android"
+        arguments.concat(["--cross-compile", "--target", "aarch64-linux-android#{target.min_sdk}"])
+      when "web"
+        arguments.concat(["--cross-compile", "--target", "wasm32-unknown-wasi"])
+      end
+      arguments << "--release" if release
+      arguments << target.backend_flag
+      arguments.concat(build_flags)
+      arguments
+    end
+
+    # Type-checks the program (see `#check_arguments`); raises `Error`
+    # when the compiler reports errors, which go to the context output as
+    # JSON (see `Report.compiler_errors`).
+    def check(release : Bool) : Nil
+      environment = context.environment(graph, File.join(project_state, "cache", "#{target.name}-check"))
+      if target.ios?
+        base = context.base_path
+        environment["CRYSTAL_PATH"] = CrystalPath.compute("#{base}:#{base.split(':').last}/lib_c/aarch64-darwin", graph.shards)
+      elsif target.web?
+        environment["CRYSTAL_PATH"] = [environment["CRYSTAL_PATH"]?, File.join(context.workspace.root, "web", "src")].compact.join(Host::PATH_SEPARATOR)
+      end
+      context.output.puts "garnet: checking #{project.name} (#{target.name}, #{variant(release)})"
+      run!("crystal", check_arguments(release), environment)
     end
 
     # Runs *command* in the project directory, printing to the context
@@ -557,7 +652,7 @@ module Garnet::CLI
       sinks = [context.output] of IO
       sinks << transcript if transcript
       @build_log.try { |log| sinks << log }
-      status = Process.run(command, arguments, env: environment, chdir: project.dir,
+      status = Process.run(command, arguments, env: environment_overrides.merge(environment), chdir: project.dir,
         output: sinks.size == 1 ? context.output : IO::MultiWriter.new(sinks), error: errors_sink)
       raise Error.new("#{command} #{arguments.first} failed (exit #{status.exit_code? || "signal"})") unless status.success?
     rescue error : File::NotFoundError
@@ -573,7 +668,7 @@ module Garnet::CLI
 
     private def capture(command : String, arguments : Array(String), environment = {} of String => String) : String
       io = IO::Memory.new
-      status = Process.run(command, arguments, env: environment, chdir: project.dir, output: io, error: errors_sink)
+      status = Process.run(command, arguments, env: environment_overrides.merge(environment), chdir: project.dir, output: io, error: errors_sink)
       @build_log.try(&.print(io.to_s))
       raise Error.new("#{command} #{arguments.first? || ""} failed (exit #{status.exit_code? || "signal"})") unless status.success?
       io.to_s

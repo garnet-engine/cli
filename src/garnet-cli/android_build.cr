@@ -68,12 +68,7 @@ module Garnet::CLI
     # Clones release *version* of *repository* into the workspace state
     # once, and returns its directory; *marker* is a file the checkout has.
     private def fetch(name : String, repository : String, version : String, marker : String) : String
-      dir = File.join(builder.context.state_dir, "android", version.starts_with?(name) ? version : "#{name}-#{version}")
-      return dir if File.file?(File.join(dir, marker))
-      FileUtils.rm_rf(dir)
-      Dir.mkdir_p(File.dirname(dir))
-      builder.run!("git", ["clone", "--quiet", "--depth", "1", "--branch", version, repository, dir])
-      dir
+      builder.fetch_checkout("android", name, repository, version, marker)
     end
 
     # Builds the static libraries the object needs besides Boehm (see

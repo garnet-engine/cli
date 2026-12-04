@@ -9,6 +9,17 @@ module Garnet::CLI
     # `windows` argument so specs can check both hosts' behaviour.
     WINDOWS = {{ flag?(:win32) }}
 
+    # The host's desktop OS as build profiles name it: `macos`, `windows` or `linux`.
+    def self.os : String
+      {% if flag?(:win32) %}
+        "windows"
+      {% elsif flag?(:darwin) %}
+        "macos"
+      {% else %}
+        "linux"
+      {% end %}
+    end
+
     # The file name of an executable: *path* with `.exe` on Windows, where
     # `crystal build -o name` writes `name.exe`, else *path* unchanged.
     def self.executable(path : String) : String
