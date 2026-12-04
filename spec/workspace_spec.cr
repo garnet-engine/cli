@@ -12,10 +12,9 @@ describe Garnet::CLI::Workspace do
         Dir.mkdir_p(File.join(root, name, "lib"))
         names.each { |other| File.symlink(File.join("..", "..", other), File.join(root, name, "lib", other)) }
       end
-      workspace = nil
-      elapsed = Time.measure { workspace = Garnet::CLI::Workspace.new(root) }
+      shards = {} of String => Garnet::CLI::ShardManifest
+      elapsed = Time.measure { shards = Garnet::CLI::Workspace.new(root).shards }
       elapsed.should be < 5.seconds
-      shards = workspace.not_nil!.shards
       names.each { |name| shards[name].dir.should eq(File.join(root, name)) }
     end
   end
