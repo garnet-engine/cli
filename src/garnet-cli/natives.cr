@@ -85,6 +85,29 @@ module Garnet::CLI
       end
     end
 
+    # Cargo's linker for each MSVC target, when an MSVC environment is
+    # loaded (*env* has `VCToolsInstallDir`) and no linker is set yet.
+    #
+    # Git Bash puts its own `/usr/bin/link.exe` (coreutils' `link`) ahead of
+    # MSVC's on `PATH`, so cargo build scripts fail to link when a native
+    # build runs from bash. Naming MSVC's `link.exe` explicitly avoids that.
+    def self.msvc_linkers(env : Hash(String, String), exists : String -> Bool = ->(path : String) { File.file?(path) }) : Hash(String, String)
+      linkers = {} of String => String
+      tools = env["VCToolsInstallDir"]? || return linkers
+      {
+        "X86_64_PC_WINDOWS_MSVC"  => {"Hostx64", "x64"},
+        "AARCH64_PC_WINDOWS_MSVC" => {"HostARM64", "arm64"},
+      }.each do |target, (host, arch)|
+        variable = "CARGO_TARGET_#{target}_LINKER"
+        next if env.has_key?(variable)
+        candidates = [host, host == "HostARM64" ? "Hostx64" : "HostARM64"].map { |dir| File.join(tools, "bin", dir, arch, "link.exe") }
+        if linker = candidates.find { |path| exists.call(path) }
+          linkers[variable] = linker
+        end
+      end
+      linkers
+    end
+
     # *stamps* is the directory that holds one stamp file per step.
     def initialize(@stamps : String, @output : IO = STDERR, @force = false)
     end
@@ -114,6 +137,9 @@ module Garnet::CLI
         @output.puts "garnet: building native library for #{step.shard}: #{step.command}"
         environment = {} of String => String
         environment["MAKEFLAGS"] = "-j#{::System.cpu_count}" unless ENV.has_key?("MAKEFLAGS")
+        {% if flag?(:win32) %}
+          environment.merge!(NativeBuilder.msvc_linkers(ENV.to_h))
+        {% end %}
         status = Host.shell(step.command, chdir: step.dir, env: environment, output: @output, error: @output)
         unless status.success?
           message = "Native build for #{step.shard} failed: #{step.command} (in #{step.dir})"
