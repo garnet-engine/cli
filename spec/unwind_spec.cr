@@ -18,14 +18,14 @@ describe Garnet::CLI::Unwind do
 
   it "collects archives from native build inputs, skipping build bookkeeping" do
     with_tree({
-      "rusty/shard.yml"                                    => shard_yml("rusty", postinstall: "cargo build --release --manifest-path native/Cargo.toml"),
-      "rusty/native/target/release/librusty.a"             => "",
-      "rusty/native/target/release/incremental/stale.a"    => "",
-      "plain/shard.yml"                                    => shard_yml("plain"),
-      "plain/lib/ignored.a"                                => "",
-      "cpp/shard.yml"                                      => shard_yml("cpp", postinstall: "make -C native"),
-      "cpp/native/libcpp.a"                                => "",
-      "cpp/native/build/CMakeFiles/x.a"                    => "",
+      "rusty/shard.yml"                                 => shard_yml("rusty", postinstall: "cargo build --release --manifest-path native/Cargo.toml"),
+      "rusty/native/target/release/librusty.a"          => "",
+      "rusty/native/target/release/incremental/stale.a" => "",
+      "plain/shard.yml"                                 => shard_yml("plain"),
+      "plain/lib/ignored.a"                             => "",
+      "cpp/shard.yml"                                   => shard_yml("cpp", postinstall: "make -C native"),
+      "cpp/native/libcpp.a"                             => "",
+      "cpp/native/build/CMakeFiles/x.a"                 => "",
     }) do |root|
       shards = {"rusty", "plain", "cpp"}.map { |name| Garnet::CLI::ShardManifest.load(File.join(root, name)) }
       Unwind.archives(shards).map { |path| Path[path].relative_to(root).to_posix.to_s }.sort.should eq(
