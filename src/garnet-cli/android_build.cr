@@ -188,7 +188,7 @@ module Garnet::CLI
     private def package(work : String, tools : String, jar : String, library : String, apk : String, release : Bool) : Nil
       assets = stage_assets(work)
       manifest = target.manifest.try { |path| project.path(path) } || File.join(work, "AndroidManifest.xml")
-      File.write(manifest, Android.manifest(project, target)) unless target.manifest
+      File.write(manifest, Android.manifest(project, target, debuggable: builder.profiling?)) unless target.manifest
       if target.manifest
         text = File.read(manifest)
         Android.permission_names(project).reject { |name| text.includes?(name) }.each do |name|

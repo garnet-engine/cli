@@ -8,6 +8,7 @@ require "./report"
 require "./project_schema"
 require "./l10n"
 require "./bake"
+require "./profile_pull"
 
 module Garnet::CLI
   VERSION = {{ read_file("#{__DIR__}/../../shard.yml").lines.find(&.starts_with?("version: ")).gsub(/^version: /, "").strip }}
@@ -44,6 +45,11 @@ module Garnet::CLI
                                             session recorder (-Dgarnet_profile)
       test [--target T] [--release] [SPEC ...]
       bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]
+      profile pull [--platform android|ios|ios-simulator] [--device ID] [--out DIR] [--latest] [--json]
+                                            Copy profile sessions a profiling build recorded
+                                            on a device into .garnet/profiles (adb, devicectl
+                                            or simctl; the platform is detected when one is
+                                            connected)
       validate [--json]                     Check garnet.project.json
       schema project                        Print the JSON Schema of garnet.project.json
 
@@ -130,6 +136,7 @@ module Garnet::CLI
     when "shaders"  then shaders(arguments)
     when "l10n"     then l10n(arguments, output)
     when "bake"     then bake(arguments, output)
+    when "profile"  then profile(arguments, output)
     when "schema"   then schema(arguments, output)
     else
       errors.puts "garnet: unknown command #{command.inspect}\n\n#{USAGE}"
@@ -407,6 +414,37 @@ module Garnet::CLI
       output.puts({"valid" => false, "file" => file, "problems" => [Report::Problem.new("invalid_project", error.message || "Invalid project", file: file)]}.to_json)
       1
     end
+  end
+
+  # `garnet profile pull`: copies sessions off a device into the project.
+  private def self.profile(arguments, output) : Int32
+    unless arguments.shift? == "pull"
+      raise OptionParser::InvalidOption.new("garnet profile needs a subcommand: pull")
+    end
+    project_dir = nil.as(String?)
+    platform = nil.as(ProfilePull::Platform?)
+    device = nil.as(String?)
+    destination = nil.as(String?)
+    latest = false
+    json = false
+    parse(arguments, "garnet profile pull [--project DIR] [--platform P] [--device ID] [--out DIR] [--latest] [--json]") do |options|
+      options.on("--project DIR", "Project directory") { |value| project_dir = value }
+      options.on("--platform NAME", "android, ios or ios-simulator (detected when omitted)") { |value| platform = ProfilePull::Platform.parse(value) }
+      options.on("--device ID", "adb serial, device UDID or simulator UDID") { |value| device = value }
+      options.on("--out DIR", "Destination (default .garnet/profiles)") { |value| destination = value }
+      options.on("--latest", "Only the newest session") { latest = true }
+      options.on("--json", "Print the pulled sessions as JSON") { json = true }
+    end
+    project = load_project(project_dir)
+    chosen = platform
+    puller = ProfilePull.new(project, chosen || ProfilePull.detect, device.as(String?), destination: destination.as(String?))
+    pulled = puller.pull(latest: latest)
+    if json
+      output.puts({"platform" => puller.platform.label, "device" => puller.device, "sessions" => pulled}.to_json)
+    else
+      pulled.each { |session| output.puts "garnet: pulled #{session.source} → #{session.path} (#{session.bytes} bytes)" }
+    end
+    0
   end
 
   # Runs the shader compiler tool, which `ToolBuilder` builds on first use.

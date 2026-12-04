@@ -300,8 +300,12 @@ module Garnet::CLI
     # The generated AndroidManifest.xml: a code-less NativeActivity that
     # loads `libmain.so`, keeps itself across configuration changes (the
     # Crystal runtime lives once per process) and fills the screen.
-    def self.manifest(project : Project, target : ProjectTarget) : String
+    #
+    # *debuggable* marks the app debuggable, as profiling builds are, so
+    # `adb run-as` can read the sessions it records (`garnet profile pull`).
+    def self.manifest(project : Project, target : ProjectTarget, *, debuggable : Bool = false) : String
       label = escape(target.title || project.name)
+      debug = debuggable ? %( android:debuggable="true") : ""
       <<-XML
         <?xml version="1.0" encoding="utf-8"?>
         <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -310,7 +314,7 @@ module Garnet::CLI
             android:versionName="#{escape(project.version)}">
           <uses-sdk android:minSdkVersion="#{target.min_sdk}" android:targetSdkVersion="#{target.target_sdk}" />
           <uses-feature android:glEsVersion="0x00030000" android:required="true" />#{permissions(project)}
-          <application android:label="#{label}" android:hasCode="false" android:extractNativeLibs="true"
+          <application android:label="#{label}" android:hasCode="false" android:extractNativeLibs="true"#{debug}
               android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
             <activity android:name="android.app.NativeActivity"
                 android:label="#{label}"

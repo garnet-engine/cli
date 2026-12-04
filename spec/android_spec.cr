@@ -212,6 +212,9 @@ describe Garnet::CLI::Android do
     manifest.should contain %(android:glEsVersion="0x00030000")
     manifest.should start_with %(<?xml version="1.0" encoding="utf-8"?>\n)
     manifest.should_not contain "uses-permission"
+    manifest.should_not contain "debuggable"
+    # Profiling builds are debuggable, so `adb run-as` can read their sessions.
+    Garnet::CLI::Android.manifest(project, target, debuggable: true).should contain %(android:extractNativeLibs="true" android:debuggable="true")
   end
 
   it "derives package names and version codes" do
