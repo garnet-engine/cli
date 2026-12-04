@@ -35,11 +35,16 @@ module Garnet::CLI
                                             move ID PATH | reimport ID | settings ID [KEY=VALUE ...] |
                                             apply ID FILE [--dry-run] [--revision N] |
                                             apply --batch FILE [--dry-run] | validate [ID] |
-                                            schema KIND [--operations | --errors] [--schema NAME];
+                                            schema KIND [--operations | --errors] [--schema NAME] |
+                                            find QUERY | operations FILE [--dry-run] [--revision N] |
+                                            problems [QUERY] | migrate;
                                             prints JSON. --dry-run checks edits without saving;
                                             --batch applies a transaction file to several
                                             documents, all or none; --errors lists the error
-                                            codes documents of KIND report
+                                            codes documents of KIND report; operations applies
+                                            asset operations (moves, folders, labels, presets,
+                                            files) as one step; problems runs the validators;
+                                            migrate drops default settings from sidecars
       build [--target T] [--release] [--profiling] [-o FILE] [--json] [--timings]
                                             --profiling: release build with the profile
                                             session recorder (-Dgarnet_profile)
@@ -330,7 +335,7 @@ module Garnet::CLI
       split += SCENE_OPTIONS[flag] ? 2 : 1
     end
     command = arguments[split..]? || [] of String
-    raise Error.new("garnet asset needs a command: list, kinds, import PATH, move ID PATH, reimport ID, settings ID [KEY=VALUE ...], apply ID FILE [--dry-run], apply --batch FILE [--dry-run], validate [ID] or schema KIND [--operations | --errors]") if command.empty?
+    raise Error.new("garnet asset needs a command: list, kinds, import PATH, move ID PATH, reimport ID, settings ID [KEY=VALUE ...], apply ID FILE [--dry-run], apply --batch FILE [--dry-run], validate [ID], schema KIND [--operations | --errors], find QUERY, operations FILE [--dry-run], problems [QUERY] or migrate") if command.empty?
     project_dir = nil
     target = nil
     release = false
