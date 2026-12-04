@@ -122,7 +122,7 @@ Crystal, the output folder, the startup scene, GLFW, the Vulkan SDK,
 Visual Studio and the Windows SDK, Xcode, the iOS SDK, signing identities,
 provisioning profiles and entitlements, the Android SDK, NDK, Java and
 keystore, and emsdk. Each check has a domain code (`unsupported_host`,
-`missing_toolchain`, `missing_sdk`, `missing_library`, `missing_signing_identity`,
+`missing_toolchain`, `missing_sdk`, `missing_library`, `missing_signing_identity`, `missing_provisioning_profile`, `missing_entitlements`,
 `missing_permission`, `unknown_scene`, `unsigned`) and a fix-it hint. A
 failing error check blocks a build, which is recorded as `blocked`.
 
