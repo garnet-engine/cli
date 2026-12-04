@@ -17,7 +17,7 @@ describe Garnet::CLI::Scaffold do
       project.name.should eq "Star Pilot"
       project.app_id.should eq "org.example.starpilot"
       project.garnet.should eq "../garnet"
-      project.dependencies.should eq ["garnet-engine"]
+      project.dependencies.should eq ["garnet-engine", "garnet-physics3d-scene"]
       project.custom_entry?.should be_nil
       project.handlers.should eq ["src/star_pilot.cr"]
       project.scene_paths.should eq ["scenes/main.scene.json"]

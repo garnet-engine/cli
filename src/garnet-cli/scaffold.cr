@@ -41,7 +41,7 @@ module Garnet::CLI
         "version"      => JSON::Any.new("0.1.0"),
         "executable"   => JSON::Any.new(names.executable),
         "handlers"     => JSON::Any.new([JSON::Any.new("src/#{names.file}.cr")]),
-        "dependencies" => JSON::Any.new([JSON::Any.new("garnet-engine")]),
+        "dependencies" => JSON::Any.new([JSON::Any.new("garnet-engine"), JSON::Any.new("garnet-physics3d-scene")]),
         "assets"       => JSON::Any.new({"roots" => JSON::Any.new([JSON::Any.new("scenes")])}),
         "scenes"       => JSON::Any.new({
           "paths" => JSON::Any.new([JSON::Any.new("scenes/main.scene.json")]),
