@@ -28,7 +28,8 @@ module Garnet::CLI
         File.file?(File.join(path, ShardManifest::FILENAME)) ? add(path) : scan_children(path)
       end
       scan_children(deps_dir)
-      @by_dir.values.dup.each { |manifest| scan_vendored(manifest.dir) }
+      scanned = Set(String).new
+      @by_dir.values.dup.each { |manifest| scan_vendored(manifest.dir, scanned: scanned) }
     end
 
     # Indexes the checkout containing this tool, plus `GARNET_SHARD_PATH`.
@@ -142,16 +143,54 @@ module Garnet::CLI
       end
     end
 
-    private def scan_vendored(dir : String, depth = 0) : Nil
+    # Indexes the `lib/` installs under *dir*, and theirs, a few levels deep.
+    #
+    # Worktrees and `shards install` with path overrides fill `lib/` with
+    # symlinks back to sibling checkouts, whose own `lib/` folders link back
+    # again. Each real directory is scanned once (*scanned* holds resolved
+    # paths), so cycles end at once instead of multiplying with every level.
+    private def scan_vendored(dir : String, depth = 0, scanned = Set(String).new) : Nil
       return if depth > 3
       vendor = File.join(dir, "lib")
       return unless Dir.exists?(vendor)
+      return unless scanned.add?(real_path(vendor))
       Dir.children(vendor).sort.each do |child|
         path = File.join(vendor, child)
         next unless File.file?(File.join(path, ShardManifest::FILENAME))
         add(path)
-        scan_vendored(path, depth + 1)
+        scan_vendored(path, depth + 1, scanned)
       end
+    end
+
+    # The path of *path* with every symlink resolved. `File.realpath` can
+    # leave directory symlinks in place on Windows, which would make each
+    # trip around a `lib/` cycle look like a new directory, so links are
+    # also resolved one component at a time.
+    private def real_path(path : String) : String
+      resolved = begin
+        File.realpath(path)
+      rescue File::Error
+        File.expand_path(path)
+      end
+      resolve_links(resolved)
+    end
+
+    private def resolve_links(path : String, hops = 0) : String
+      return path if hops > 40
+      parts = Path[path].parts
+      current = Path[parts.first]
+      parts.each_with_index do |part, index|
+        next if index == 0
+        current = current / part
+        next unless File.symlink?(current.to_s)
+        target = File.readlink(current.to_s)
+        base = Path[File.expand_path(target, current.parent.to_s)]
+        rest = parts[(index + 1)..]
+        return resolve_links(rest.reduce(base) { |acc, piece| acc / piece }.to_s, hops + 1)
+      rescue File::Error
+        return path
+      end
+      current.normalize.to_s
     end
   end
 end
