@@ -51,5 +51,7 @@ describe "garnet asset" do
 
   it "is listed in the usage" do
     Garnet::CLI::USAGE.should contain("asset [--target T] [--release] COMMAND")
+    Garnet::CLI::USAGE.should contain("apply --batch FILE [--dry-run]")
+    Garnet::CLI::USAGE.should contain("schema KIND [--operations | --errors]")
   end
 end
