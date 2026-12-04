@@ -125,7 +125,8 @@ module Garnet::CLI
   #   `.garnet/release/output/<id>`.
   class BuildProfile
     SCHEMA_VERSION = 1
-    # Where profiles live, relative to the project directory.
+    # Where profiles live, relative to the project directory and /-separated
+    # (the prefix of their document references).
     DIRECTORY = "release/profiles"
     SUFFIX    = ".profile.json"
     ID        = Project::TARGET
@@ -205,7 +206,7 @@ module Garnet::CLI
 
     # The file holding profile *id* in *project*.
     def self.path(project : Project, id : String) : String
-      File.join(project.dir, DIRECTORY, "#{id}#{SUFFIX}")
+      File.join(project.dir, "release", "profiles", "#{id}#{SUFFIX}")
     end
 
     # The project-relative path of profile *id*, `/`-separated, as the
@@ -225,7 +226,7 @@ module Garnet::CLI
 
     # The ids of *project*'s saved profiles, sorted.
     def self.ids(project : Project) : Array(String)
-      dir = File.join(project.dir, DIRECTORY)
+      dir = File.join(project.dir, "release", "profiles")
       return [] of String unless Dir.exists?(dir)
       Dir.children(dir).compact_map do |name|
         next unless name.ends_with?(SUFFIX)
