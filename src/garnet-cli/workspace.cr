@@ -162,10 +162,35 @@ module Garnet::CLI
       end
     end
 
+    # The path of *path* with every symlink resolved. `File.realpath` can
+    # leave directory symlinks in place on Windows, which would make each
+    # trip around a `lib/` cycle look like a new directory, so links are
+    # also resolved one component at a time.
     private def real_path(path : String) : String
-      File.realpath(path)
-    rescue File::Error
-      File.expand_path(path)
+      resolved = begin
+        File.realpath(path)
+      rescue File::Error
+        File.expand_path(path)
+      end
+      resolve_links(resolved)
+    end
+
+    private def resolve_links(path : String, hops = 0) : String
+      return path if hops > 40
+      parts = Path[path].parts
+      current = Path[parts.first]
+      parts.each_with_index do |part, index|
+        next if index == 0
+        current = current / part
+        next unless File.symlink?(current.to_s)
+        target = File.readlink(current.to_s)
+        base = Path[File.expand_path(target, current.parent.to_s)]
+        rest = parts[(index + 1)..]
+        return resolve_links(rest.reduce(base) { |acc, piece| acc / piece }.to_s, hops + 1)
+      rescue File::Error
+        return path
+      end
+      current.normalize.to_s
     end
   end
 end
