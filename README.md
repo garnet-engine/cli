@@ -44,6 +44,22 @@ and records to `FILE`, by default
 `.garnet/profiles/<target>-<time>.gprof`, then prints the path.
 `garnet bundle --profiling` bundles a profiling build.
 
+`garnet profile pull` copies the sessions a profiling build recorded on a
+device into `.garnet/profiles`, where the Profiler lists them. It finds the
+platform with a device (pass `--platform android|ios|ios-simulator` and
+`--device ID` to choose) and uses the platform's own tools:
+
+- **Android**: `adb run-as <package> cat files/game/<session>`. Android
+  profiling builds are debuggable so `run-as` can read the app's files.
+- **iOS device**: `xcrun devicectl device copy from` on the app's data
+  container (`Documents`).
+- **iOS simulator**: `xcrun simctl get_app_container booted <app id> data`.
+
+`--latest` copies only the newest session and `--json` prints what was
+copied. The editor's **Pull Profile Sessions from Device** command and the
+`pull_profile_sessions` MCP tool run the same code
+(`Garnet::CLI::ProfilePull`). Nothing here talks to a running game.
+
 `garnet new` also writes a `shard.yml` whose `crystalline.main` names the
 handler file. crystalline (the editor Code mode's language server) needs it
 to know what to type-check. The game's dependencies stay in
