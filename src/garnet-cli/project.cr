@@ -176,6 +176,8 @@ module Garnet::CLI
     getter asset_manifest : String?
     # Whether assets are embedded at compile time instead of shipped as files.
     getter assets_embedded : Bool
+    # Whether runtime assets are packed into a single `assets.pak` archive when bundling.
+    getter assets_pak : Bool
     # Extra files copied into the bundle's resources: `from` (project-relative) to `to` (resources-relative).
     getter resources : Array({String, String})
     # Scene files, for the editor and default runner.
@@ -197,7 +199,8 @@ module Garnet::CLI
                    @handlers = [] of String, @editor_entry = nil,
                    @editor_dependencies = [] of String, @editor_flags = [] of String,
                    @editor_plugins = [] of String, @editor_profiles = [] of EditorProfile,
-                   @default_editor_profile = nil, @permissions = {} of String => String)
+                   @default_editor_profile = nil, @permissions = {} of String => String,
+                   @assets_pak = false)
     end
 
     # Why the game records from the microphone, when it opted in with
@@ -391,7 +394,7 @@ module Garnet::CLI
         file("entry", entry) if object.has_key?("entry") && !entry.empty?
         garnet = string(object, "garnet")
         dependencies = strings(object, "dependencies")
-        asset_roots, asset_manifest, embedded = assets(object["assets"]?)
+        asset_roots, asset_manifest, embedded, pak = assets(object["assets"]?)
         resources = resource_list(object["resources"]?)
         icon = string(object, "icon")
         file("icon", icon) if icon
@@ -406,7 +409,7 @@ module Garnet::CLI
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
           targets, default_target, handlers, editor[:entry], editor[:dependencies], editor[:flags], editor[:plugins],
-          editor[:profiles], editor[:profile], permissions)
+          editor[:profiles], editor[:profile], permissions, pak)
       end
 
       # `permissions`: permission name to the usage description players see.
@@ -470,14 +473,14 @@ module Garnet::CLI
         problems << "#{field}: #{relative} does not exist" unless exists
       end
 
-      private def assets(node : JSON::Any?) : {Array(String), String?, Bool}
-        return {[] of String, nil, false} unless node
+      private def assets(node : JSON::Any?) : {Array(String), String?, Bool, Bool}
+        return {[] of String, nil, false, false} unless node
         object = node.as_h?
         unless object
           problems << "assets: expected an object"
-          return {[] of String, nil, false}
+          return {[] of String, nil, false, false}
         end
-        unknown(object, {"roots", "manifest", "embedded"}, "assets.")
+        unknown(object, {"roots", "manifest", "embedded", "pak"}, "assets.")
         roots = strings(object, "roots", "assets.")
         roots.each { |root| file("assets.roots", root, directory: true) }
         manifest = string(object, "manifest", "assets.")
@@ -486,7 +489,11 @@ module Garnet::CLI
         if embedded && embedded.as_bool?.nil?
           problems << "assets.embedded: expected true or false"
         end
-        {roots, manifest, embedded.try(&.as_bool?) || false}
+        pak = object["pak"]?
+        if pak && pak.as_bool?.nil?
+          problems << "assets.pak: expected true or false"
+        end
+        {roots, manifest, embedded.try(&.as_bool?) || false, pak.try(&.as_bool?) || false}
       end
 
       private def resource_list(node : JSON::Any?) : Array({String, String})

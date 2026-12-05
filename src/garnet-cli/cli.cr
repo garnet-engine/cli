@@ -64,7 +64,7 @@ module Garnet::CLI
                                             Saved build profiles, their prerequisites (with
                                             fix-it hints) and the build history and reports
       test [--target T] [--release] [SPEC ...]
-      bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]
+      bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--pak | --no-pak] [--force]
       profile pull [--platform android|ios|ios-simulator] [--device ID] [--out DIR] [--latest] [--json]
                                             Copy profile sessions a profiling build recorded
                                             on a device into .garnet/profiles (adb, devicectl
@@ -74,6 +74,11 @@ module Garnet::CLI
       schema project                        Print the JSON Schema of garnet.project.json
 
     Assets:
+      pak pack DIR OUT [--compression lz4|none] [--manifest FILE] [--include-sidecars] [--json]
+      pak list ARCHIVE [--json]
+      pak verify ARCHIVE [--json]
+      pak unpack ARCHIVE DIR [--no-verify] [--json]
+                                            Create, inspect, verify and extract .pak asset archives
       shaders build [DIR ...] [--check]     Compile Slang shaders (DIR holds shaders.json)
       l10n extract [--project DIR] [--format json|po] [-o FILE]
                                             Extract localization keys from scenes and .ui.json files
@@ -155,6 +160,7 @@ module Garnet::CLI
     when "natives"  then natives(arguments, output)
     when "deps"     then deps(arguments, output)
     when "shaders"  then shaders(arguments)
+    when "pak"      then pak(arguments, output)
     when "l10n"     then l10n(arguments, output)
     when "bake"     then bake(arguments, output)
     when "profile"  then profile(arguments, output)
@@ -532,17 +538,104 @@ module Garnet::CLI
     out_file = nil
     force = false
     profiling = false
-    parse(arguments, "garnet bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--force]") do |options|
+    pak_override = nil.as(Bool?)
+    parse(arguments, "garnet bundle [--target T] [--profiling] [--executable FILE] [-o OUT.app] [--pak | --no-pak] [--force]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Desktop target") { |value| target = value }
       options.on("--executable FILE", "Bundle this executable instead of building") { |value| executable = value }
       options.on("-o OUT.app", "--output OUT.app", "Bundle path") { |value| out_file = value }
+      options.on("--pak", "Pack runtime assets into Resources/assets.pak") { pak_override = true }
+      options.on("--no-pak", "Ship loose runtime asset directories (overrides assets.pak)") { pak_override = false }
       options.on("--force", "Replace an existing bundle") { force = true }
       options.on("--profiling", "Bundle a build that records a profile session (-Dgarnet_profile)") { profiling = true }
     end
     builder = Builder.new(load_project(project_dir), target)
     builder.profiling = profiling
-    output.puts Bundler.new(builder).bundle(out_file, executable, force)
+    output.puts Bundler.new(builder).bundle(out_file, executable, force, pak: pak_override)
+    0
+  end
+
+  private def self.pak(arguments, output) : Int32
+    subcommand = arguments.shift?
+    case subcommand
+    when "pack"   then pak_pack(arguments, output)
+    when "list"   then pak_list(arguments, output)
+    when "verify" then pak_verify(arguments, output)
+    when "unpack" then pak_unpack(arguments, output)
+    else
+      raise OptionParser::InvalidOption.new("garnet pak needs a subcommand: pack, list, verify or unpack")
+    end
+  end
+
+  private def self.pak_pack(arguments, output) : Int32
+    compression = Pak::Compression::LZ4
+    manifest_path = nil.as(String?)
+    include_sidecars = false
+    json = false
+    rest = parse(arguments, "garnet pak pack DIR OUTPUT [--compression lz4|none] [--manifest FILE] [--include-sidecars] [--json]") do |options|
+      options.on("--compression MODE", "lz4 (default) or none") { |value| compression = Pak::Compression.parse_name(value) }
+      options.on("--manifest FILE", "Embed FILE as manifest.json inside the archive") { |value| manifest_path = value }
+      options.on("--include-sidecars", "Include .garnet.json sidecar files") { include_sidecars = true }
+      options.on("--json", "Print archive summary as JSON") { json = true }
+    end
+    raise OptionParser::InvalidOption.new("garnet pak pack needs DIR and OUTPUT") unless rest.size == 2
+    entries = Pak.pack(rest[0], rest[1], compression: compression, manifest_path: manifest_path, exclude_sidecars: !include_sidecars)
+    if json
+      output.puts({"output" => File.expand_path(rest[1]), "entries" => entries}.to_json)
+    else
+      stored = entries.sum(0_u64, &.stored_size)
+      original = entries.sum(0_u64, &.original_size)
+      output.puts "garnet: packed #{entries.size} files into #{rest[1]} (#{stored} bytes stored, #{original} bytes original)"
+    end
+    0
+  end
+
+  private def self.pak_list(arguments, output) : Int32
+    json = false
+    rest = parse(arguments, "garnet pak list ARCHIVE [--json]") do |options|
+      options.on("--json", "Print entries as JSON") { json = true }
+    end
+    raise OptionParser::InvalidOption.new("garnet pak list needs ARCHIVE") unless rest.size == 1
+    entries = Pak.list(rest[0])
+    if json
+      output.puts({"archive" => File.expand_path(rest[0]), "entries" => entries}.to_json)
+    else
+      entries.each do |entry|
+        output.puts "#{entry.compression.label}\t#{entry.stored_size}\t#{entry.original_size}\t#{entry.path}"
+      end
+    end
+    0
+  end
+
+  private def self.pak_verify(arguments, output) : Int32
+    json = false
+    rest = parse(arguments, "garnet pak verify ARCHIVE [--json]") do |options|
+      options.on("--json", "Print verification result as JSON") { json = true }
+    end
+    raise OptionParser::InvalidOption.new("garnet pak verify needs ARCHIVE") unless rest.size == 1
+    entries = Pak.verify(rest[0])
+    if json
+      output.puts({"archive" => File.expand_path(rest[0]), "verified" => true, "entries" => entries.size}.to_json)
+    else
+      output.puts "garnet: verified #{entries.size} entries in #{rest[0]}"
+    end
+    0
+  end
+
+  private def self.pak_unpack(arguments, output) : Int32
+    verify = true
+    json = false
+    rest = parse(arguments, "garnet pak unpack ARCHIVE DIR [--no-verify] [--json]") do |options|
+      options.on("--no-verify", "Skip SHA-256 verification while extracting") { verify = false }
+      options.on("--json", "Print extraction summary as JSON") { json = true }
+    end
+    raise OptionParser::InvalidOption.new("garnet pak unpack needs ARCHIVE and DIR") unless rest.size == 2
+    entries = Pak.unpack(rest[0], rest[1], verify: verify)
+    if json
+      output.puts({"archive" => File.expand_path(rest[0]), "destination" => File.expand_path(rest[1]), "entries" => entries.size}.to_json)
+    else
+      output.puts "garnet: unpacked #{entries.size} entries into #{rest[1]}"
+    end
     0
   end
 

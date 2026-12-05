@@ -111,6 +111,12 @@ module Garnet::CLI
         json.field("roots") { strings(json, "Directories of runtime content") }
         json.field("manifest") { string(json, "A version 1 Garnet::Content source manifest") }
         json.field("embedded") { json.object { json.field "type", "boolean" } }
+        json.field("pak") do
+          json.object do
+            json.field "type", "boolean"
+            json.field "description", "Pack staged runtime assets into Resources/assets.pak when bundling"
+          end
+        end
       end
     end
 

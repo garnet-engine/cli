@@ -1,6 +1,7 @@
 require "json"
 require "file_utils"
 require "./build"
+require "./pak"
 
 module Garnet::CLI
   # Files that carry license terms.
@@ -233,7 +234,8 @@ module Garnet::CLI
 
     # Builds (unless *executable* is given) and bundles into *output*.
     # *output* must not exist unless *replace* is set.
-    def bundle(output : String? = nil, executable : String? = nil, replace : Bool = false) : String
+    def bundle(output : String? = nil, executable : String? = nil, replace : Bool = false, *,
+               pak : Bool? = nil) : String
       {% unless flag?(:darwin) %}
         raise Error.new("garnet bundle builds macOS .app bundles and must run on macOS")
       {% end %}
@@ -261,7 +263,7 @@ module Garnet::CLI
         [File.dirname(binary), frameworks, resources].each { |dir| Dir.mkdir_p(dir) }
         File.copy(source, binary)
         File.write(File.join(contents, "Info.plist"), Bundler.info_plist(project))
-        stage_content(resources)
+        stage_content(resources, pak: pak)
         project.icon.try { |icon| File.copy(project.path(icon), File.join(resources, File.basename(icon))) }
         libraries = MacLibraries.new(source, frameworks, resources)
         libraries.bundle(binary)
@@ -296,14 +298,41 @@ module Garnet::CLI
     # Copies the game's runtime content into *resources*: its assets (staged
     # with their imported artifacts for this target) and its extra
     # `resources` files. Shared by macOS bundles and Android APKs.
-    def stage_content(resources : String) : Nil
+    #
+    # When *pak* is `true` (or `nil` and `project.assets_pak` is enabled),
+    # staged assets are packed into `assets.pak` inside *resources*.
+    def stage_content(resources : String, *, pak : Bool? = nil) : Nil
       project = @builder.project
-      stage_assets(project, resources)
+      use_pak = pak.nil? ? project.assets_pak : pak
+      if use_pak && !project.assets_embedded
+        staged = File.join(Dir.tempdir, "garnet-pak-stage-#{Process.pid}-#{Random::Secure.hex(4)}")
+        Dir.mkdir_p(staged)
+        begin
+          stage_assets(project, staged)
+          entries = Bundler.pack_staged(staged, resources)
+          @builder.context.output.puts "garnet: packed #{entries.size} assets into assets.pak" unless entries.empty?
+        ensure
+          FileUtils.rm_rf(staged)
+        end
+      else
+        stage_assets(project, resources)
+      end
       project.resources.each do |(from, to)|
         destination = File.join(resources, to)
         Dir.mkdir_p(File.dirname(destination))
         copy(project.path(from), destination)
       end
+    end
+
+    # Packs a staged asset directory *staged* into `assets.pak` inside *resources*.
+    # Returns the written `Pak::Entry` list (empty if *staged* contains no files).
+    def self.pack_staged(staged : String, resources : String, *,
+                         compression : Pak::Compression = Pak::Compression::LZ4) : Array(Pak::Entry)
+      return [] of Pak::Entry unless Dir.exists?(staged)
+      destination = File.join(resources, "assets.pak")
+      entries = Pak.pack(staged, destination, compression: compression, exclude_dotfiles: true, exclude_sidecars: true)
+      File.delete?(destination) if entries.empty?
+      entries
     end
 
     private def stage_assets(project : Project, resources : String) : Nil
