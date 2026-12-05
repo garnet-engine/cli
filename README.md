@@ -18,7 +18,7 @@ first use. See `docs/getting-started.md` for the workflow and
 | `src/garnet-cli/project.cr` | garnet.project.json parsing and validation |
 | `src/garnet-cli/requires.cr` | require scanning for `deps check` |
 | `src/garnet-cli/unwind.cr` | DWARF-unwind linking for macOS builds that mix more than three exception runtimes (see `docs/project.md`) |
-| `src/garnet-cli/build.cr`, `bundle.cr`, `doctor.cr`, `scaffold.cr` | commands, including the generated game and editor runners `garnet scene` and `garnet asset` (headless scene and asset commands run in the editor build) |
+| `src/garnet-cli/build.cr`, `bundle.cr`, `pak.cr`, `doctor.cr`, `scaffold.cr` | commands, `.pak` archive packing/verification, and the generated game and editor runners `garnet scene` and `garnet asset` |
 | `src/garnet-cli/editor_profile.cr`, `editor_session.cr` | editor role profiles and the `garnet edit` session: last good editor, crash fallback and restart loop |
 | `src/garnet-cli/timings.cr` | compile timings from `crystal build --stats` |
 | `src/garnet-cli/build_profile.cr` | saved build profiles (`release/profiles/<id>.profile.json`): parsing, validation, content rules, JSON Schema |
