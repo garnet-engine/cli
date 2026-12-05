@@ -91,16 +91,14 @@ describe Garnet::CLI::Pak do
     end
 
     project = Garnet::CLI::Project.parse(
-      %({"schema": 1, "name": "Packed", "app_id": "org.example.packed", "entry": "main.cr",
-        "assets": {"pak": true}, "targets": {"desktop": {}}}),
+      %({"schema": 1, "name": "Packed", "app_id": "org.example.packed", "entry": "main.cr", "assets": {"pak": true}, "targets": {"desktop": {}}}),
       "/game", check_files: false
     )
     project.assets_pak.should be_true
 
     expect_raises(Garnet::CLI::ProjectError, /assets\.pak/) do
       Garnet::CLI::Project.parse(
-        %({"schema": 1, "name": "Bad", "app_id": "org.example.bad", "entry": "main.cr",
-          "assets": {"pak": "yes"}, "targets": {"desktop": {}}}),
+        %({"schema": 1, "name": "Bad", "app_id": "org.example.bad", "entry": "main.cr", "assets": {"pak": "yes"}, "targets": {"desktop": {}}}),
         "/game", check_files: false
       )
     end
