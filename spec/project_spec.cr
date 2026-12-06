@@ -212,6 +212,22 @@ describe Garnet::CLI::Project do
 
     web_only.editor_target.name.should eq "browser"
     web_only.editor_target.backend.should eq "gl"
+
+    sdl = with_metal.editor_target(window_host: "sdl3")
+    sdl.window_host.should eq "sdl3"
+    sdl.host_flag.should eq "-Dgarnet_host_sdl3"
+    sdl.host_shard.should eq "garnet-platform-sdl3"
+    with_metal.editor_root(sdl).dependencies.map(&.name).should contain "garnet-platform-sdl3"
+    Garnet::CLI::Requirement.engine_repository("sdl3").should eq "garnet-engine/sdl3.cr"
+    Garnet::CLI::Requirement.engine_repository("garnet-platform-wayland").should eq "garnet-engine/platform-wayland"
+
+    expect_raises(Garnet::CLI::Error, /unknown window host/) { with_metal.editor_target(window_host: "x11") }
+
+    custom_host = parse(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl", "window_host": "sdl3"},)))
+    custom_host.target("desktop").window_host.should eq "sdl3"
+    problems(VALID.sub(%("desktop": {"backend": "gl"},), %("desktop": {"backend": "gl", "window_host": "x11"},))).should eq [
+      "targets.desktop.window_host: expected one of auto, appkit, win32, wayland, sdl3, glfw",
+    ]
   end
 
   it "requires a supported schema version" do

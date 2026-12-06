@@ -43,6 +43,7 @@ module Garnet::CLI
       "kino-h264"     => "kino-h264",
       "kino-mp4"      => "kino-mp4",
       "metal"         => "metal.cr",
+      "sdl3"          => "sdl3.cr",
       "slang"         => "slang.cr",
       "spirv"         => "spirv.cr",
       "spirv_cross"   => "spirv-cross.cr",

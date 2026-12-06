@@ -253,10 +253,11 @@ module Garnet::CLI
       context.build_natives(ed_graph)
       ed_entry = project.editor_entry.try { |rel| project.path(rel) } || synthesize_editor_runner
       environment = context.environment(ed_graph, File.join(project_state, "cache", "#{target.name}-editor"))
-      context.output.puts "garnet: building editor for #{project.name} (#{target.name}, #{release ? "release" : "debug"})"
+      context.output.puts "garnet: building editor for #{project.name} (#{target.name}, #{target.resolved_window_host}, #{release ? "release" : "debug"})"
       args = ["build", ed_entry, "-o", ed_output]
       args << "--release" if release
       args << target.backend_flag
+      args << target.host_flag
       args.concat(build_flags)
       project.editor_flags.each { |flag| args << flag unless args.includes?(flag) }
       (Builder.host_link_flags + target.link_flags).each { |flag| args << "--link-flags=#{flag}" }
@@ -266,7 +267,7 @@ module Garnet::CLI
                       false
                     {% end %}
       if needs_dwarf
-        link_with_dwarf_unwind(ed_entry, ed_output, release, environment, extra_flags: project.editor_flags)
+        link_with_dwarf_unwind(ed_entry, ed_output, release, environment, extra_flags: [target.host_flag] + project.editor_flags)
       else
         run!("crystal", args, environment)
       end

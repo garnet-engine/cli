@@ -142,6 +142,7 @@ module Garnet::CLI
           closed_object(json, "A build target") do
             json.field("platform") { choices(json, ProjectTarget::PLATFORMS, "desktop (default), ios, web or android") }
             json.field("backend") { choices(json, ProjectTarget::BACKENDS, "Graphics backend (desktop default gl; iOS uses metal; web and Android use gl)") }
+            json.field("window_host") { choices(json, ProjectTarget::WINDOW_HOSTS, "Desktop window host (auto, appkit, win32, wayland, sdl3, or glfw)") }
             json.field("entry") { string(json, "This target's entry file") }
             json.field("dependencies") { strings(json, "Extra shards for this target") }
             json.field("flags") { flags(json) }
