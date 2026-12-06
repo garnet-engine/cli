@@ -96,11 +96,11 @@ module Garnet::CLI
       deployment_target.to_i? || MINIMUM_ANDROID_API
     end
 
-    # A copy of this target with *backend*, *flags* and *preload* in place
-    # of its own, for a build profile's renderer, variant, defines and
-    # filtered web content.
-    def with(*, backend : String = @backend, flags : Array(String) = @flags, preload : Array(String) = @preload) : ProjectTarget
-      ProjectTarget.new(@name, @platform, backend, @entry, @dependencies, flags, @link_flags, @info_plist, @host, @frameworks,
+    # A copy of this target with *name*, *backend*, *flags* and *preload* in
+    # place of its own, for a build profile's renderer, variant, defines,
+    # filtered web content, or macOS Metal editor defaults.
+    def with(*, name : String = @name, backend : String = @backend, flags : Array(String) = @flags, preload : Array(String) = @preload) : ProjectTarget
+      ProjectTarget.new(name, @platform, backend, @entry, @dependencies, flags, @link_flags, @info_plist, @host, @frameworks,
         @link, @deployment_target, preload, @title, @shell, @target_sdk, @orientation, @manifest)
     end
   end
@@ -275,6 +275,24 @@ module Garnet::CLI
     def target(name : String? = nil) : ProjectTarget
       key = name || default_target
       targets[key]? || raise Error.new("#{FILENAME} has no target #{key.inspect}; targets are #{targets.keys.join(", ")}")
+    end
+
+    # The target `garnet edit` (and `garnet scene` / `garnet asset`) builds
+    # with. An explicit *name* is always honoured; otherwise on macOS a desktop
+    # Metal target is preferred (or derived from the default desktop target) so
+    # the editor presents natively via Metal instead of OpenGL.
+    def editor_target(name : String? = nil) : ProjectTarget
+      return target(name) if name
+      selected = target(nil)
+      {% if flag?(:darwin) %}
+        if selected.platform == "desktop" && selected.backend != "metal"
+          if metal = targets.values.find { |candidate| candidate.platform == "desktop" && candidate.backend == "metal" }
+            return metal
+          end
+          return selected.with(name: "#{selected.name}-metal", backend: "metal")
+        end
+      {% end %}
+      selected
     end
 
     # *relative* resolved against the project directory.

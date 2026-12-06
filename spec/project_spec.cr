@@ -173,6 +173,47 @@ describe Garnet::CLI::Project do
     expect_raises(Garnet::CLI::Error, /no target "web"/) { parse(VALID).target("web") }
   end
 
+  it "selects Metal for the editor on macOS unless a target is named explicitly" do
+    with_metal = parse(VALID)
+    with_metal.editor_target("desktop").name.should eq "desktop"
+    with_metal.editor_target("desktop").backend.should eq "gl"
+
+    gl_only = parse(<<-JSON)
+      {
+        "schema": 1, "name": "GLOnly", "app_id": "org.example.glonly", "entry": "src/main.cr",
+        "targets": {"desktop": {"backend": "gl"}},
+        "default_target": "desktop"
+      }
+      JSON
+    web_only = parse(<<-JSON)
+      {
+        "schema": 1, "name": "WebOnly", "app_id": "org.example.webonly", "entry": "src/main.cr",
+        "targets": {"browser": {"platform": "web"}},
+        "default_target": "browser"
+      }
+      JSON
+
+    {% if flag?(:darwin) %}
+      with_metal.editor_target.name.should eq "metal"
+      with_metal.editor_target.backend.should eq "metal"
+      with_metal.editor_root(with_metal.editor_target).dependencies.map(&.name).should contain "garnet-renderer-metal"
+
+      derived = gl_only.editor_target
+      derived.name.should eq "desktop-metal"
+      derived.backend.should eq "metal"
+      derived.backend_flag.should eq "-Dgarnet_backend_metal"
+      gl_only.editor_root(derived).dependencies.map(&.name).should contain "garnet-renderer-metal"
+    {% else %}
+      with_metal.editor_target.name.should eq "desktop"
+      with_metal.editor_target.backend.should eq "gl"
+      gl_only.editor_target.name.should eq "desktop"
+      gl_only.editor_target.backend.should eq "gl"
+    {% end %}
+
+    web_only.editor_target.name.should eq "browser"
+    web_only.editor_target.backend.should eq "gl"
+  end
+
   it "requires a supported schema version" do
     problems(VALID.sub(%("schema": 1), %("schema": 2))).should eq ["schema: version 2 is not supported; this tool reads version 1"]
     problems(VALID.sub(%("schema": 1,), "")).should eq ["schema: required; use 1"]
