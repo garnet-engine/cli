@@ -57,9 +57,19 @@ module Garnet::CLI
       profiling? ? "profile" : (release ? "release" : "debug")
     end
 
-    # The target's Crystal flags, plus `-Dgarnet_profile` for profiling builds.
+    # Execution context flags passed automatically to all native (non-web)
+    # builds so Garnet's parallel ECS, `Jobs`, and `OwnerThread` (`Isolated`)
+    # run on Crystal's execution context runtime.
+    EXECUTION_CONTEXT_FLAGS = ["-Dpreview_mt", "-Dexecution_context"]
+
+    # The target's Crystal flags, plus execution context flags on native
+    # (non-web) targets and `-Dgarnet_profile` for profiling builds.
     def build_flags : Array(String)
-      profiling? ? target.flags + [PROFILE_FLAG] : target.flags
+      flags = [] of String
+      flags.concat(EXECUTION_CONTEXT_FLAGS) unless target.web?
+      flags.concat(target.flags)
+      flags << PROFILE_FLAG if profiling?
+      flags.uniq
     end
 
     # The flag that compiles in the profiling session recorder.
@@ -247,8 +257,8 @@ module Garnet::CLI
       args = ["build", ed_entry, "-o", ed_output]
       args << "--release" if release
       args << target.backend_flag
-      args.concat(target.flags)
-      args.concat(project.editor_flags)
+      args.concat(build_flags)
+      project.editor_flags.each { |flag| args << flag unless args.includes?(flag) }
       (Builder.host_link_flags + target.link_flags).each { |flag| args << "--link-flags=#{flag}" }
       needs_dwarf = {% if flag?(:darwin) %}
                       Unwind.exceeds_compact?(Unwind.archive_personalities(Unwind.archives(ed_graph.shards)))
@@ -455,7 +465,7 @@ module Garnet::CLI
       arguments = ["spec"] + specs
       arguments << "--release" if release
       arguments << target.backend_flag
-      arguments.concat(target.flags)
+      arguments.concat(build_flags)
       (Builder.host_link_flags + target.link_flags).each { |flag| arguments << "--link-flags=#{flag}" }
       status = Process.run("crystal", arguments, env: environment, chdir: project.dir,
         output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)

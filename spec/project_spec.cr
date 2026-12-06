@@ -108,9 +108,11 @@ describe Garnet::CLI::Project do
 
     builder.profiling = true
     builder.variant(true).should eq "profile"
-    builder.build_flags.should eq ["-Dkite", "-Dgarnet_profile"]
+    builder.build_flags.should eq ["-Dpreview_mt", "-Dexecution_context", "-Dkite", "-Dgarnet_profile"]
     arguments = builder.compile_arguments("main.cr", "out", true)
     arguments.should contain "--release"
+    arguments.should contain "-Dpreview_mt"
+    arguments.should contain "-Dexecution_context"
     arguments.should contain "-Dgarnet_profile"
     builder.default_output(true).should contain(File.join("build", "desktop-profile"))
     builder.timings_path(true).should contain(File.join("build", "desktop-profile", "timings.json"))
@@ -118,6 +120,8 @@ describe Garnet::CLI::Project do
 
     web = Garnet::CLI::Builder.new(project, "browser")
     web.profiling = true
+    web.build_flags.should_not contain "-Dpreview_mt"
+    web.build_flags.should_not contain "-Dexecution_context"
     web.web_arguments(true, "/out").each_cons_pair.any? { |flag, value| flag == "--crystal-flag" && value == "-Dgarnet_profile" }.should be_true
   ensure
     FileUtils.rm_rf(dir) if dir
