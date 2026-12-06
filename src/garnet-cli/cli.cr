@@ -462,22 +462,24 @@ module Garnet::CLI
     own = split ? arguments[0...split] : arguments
     project_dir = nil
     target = nil
+    window_host = nil
     release = false
     profile_name = nil
-    rest = parse(own, "garnet edit [--target T] [--release] [--profile NAME] [SCENE] [-- ARGS]") do |options|
+    rest = parse(own, "garnet edit [--target T] [--host HOST] [--release] [--profile NAME] [SCENE] [-- ARGS]") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--host HOST", "Desktop window host (auto, appkit, win32, wayland, sdl3, glfw)") { |value| window_host = value }
       options.on("--release", "Optimised editor build") { release = true }
       options.on("--profile NAME", "Editor role profile from editor.profiles") { |value| profile_name = value }
     end
     project = load_project(project_dir)
     profile = project.select_editor_profile(profile_name)
-    Builder.new(project, project.editor_target(target)).edit(rest + program, release, profile)
+    Builder.new(project, project.editor_target(target, window_host: window_host)).edit(rest + program, release, profile)
   end
 
   # `garnet scene` options come before the scene command; everything from
   # the command on is passed to the editor build unchanged.
-  SCENE_OPTIONS = {"--project" => true, "--target" => true, "--release" => false}
+  SCENE_OPTIONS = {"--project" => true, "--target" => true, "--host" => true, "--release" => false}
 
   private def self.scene(arguments) : Int32
     split = 0
@@ -488,15 +490,17 @@ module Garnet::CLI
     raise Error.new("garnet scene needs a command: list, validate, apply FILE [--dry-run], build PROFILE or schema scene|operations") if command.empty?
     project_dir = nil
     target = nil
+    window_host = nil
     release = false
-    extra = parse(arguments[0, split], "garnet scene [--project DIR] [--target T] [--release] COMMAND") do |options|
+    extra = parse(arguments[0, split], "garnet scene [--project DIR] [--target T] [--host HOST] [--release] COMMAND") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--host HOST", "Desktop window host (auto, appkit, win32, wayland, sdl3, glfw)") { |value| window_host = value }
       options.on("--release", "Optimised editor build") { release = true }
     end
     raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
     project = load_project(project_dir)
-    Builder.new(project, project.editor_target(target)).scene(command, release)
+    Builder.new(project, project.editor_target(target, window_host: window_host)).scene(command, release)
   end
 
   # `garnet asset ...`: the asset commands of the editor build's headless
@@ -510,15 +514,17 @@ module Garnet::CLI
     raise Error.new("garnet asset needs a command: list, kinds, import PATH, move ID PATH, reimport ID, settings ID [KEY=VALUE ...], apply ID FILE [--dry-run], apply --batch FILE [--dry-run], validate [ID], schema KIND [--operations | --errors], find QUERY, operations FILE [--dry-run], problems [QUERY] or migrate") if command.empty?
     project_dir = nil
     target = nil
+    window_host = nil
     release = false
-    extra = parse(arguments[0, split], "garnet asset [--project DIR] [--target T] [--release] COMMAND") do |options|
+    extra = parse(arguments[0, split], "garnet asset [--project DIR] [--target T] [--host HOST] [--release] COMMAND") do |options|
       options.on("--project DIR", "Project directory") { |value| project_dir = value }
       options.on("--target NAME", "Target") { |value| target = value }
+      options.on("--host HOST", "Desktop window host (auto, appkit, win32, wayland, sdl3, glfw)") { |value| window_host = value }
       options.on("--release", "Optimised editor build") { release = true }
     end
     raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
     project = load_project(project_dir)
-    Builder.new(project, project.editor_target(target)).scene(["asset"] + command, release)
+    Builder.new(project, project.editor_target(target, window_host: window_host)).scene(["asset"] + command, release)
   end
 
   private def self.test(arguments) : Int32

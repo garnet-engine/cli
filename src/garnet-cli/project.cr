@@ -15,8 +15,9 @@ module Garnet::CLI
   # A build target in a project: which platform and graphics backend, with
   # extra shards and compiler flags.
   class ProjectTarget
-    PLATFORMS = {"desktop", "ios", "web", "android"}
-    BACKENDS  = {"gl", "vulkan", "metal", "d3d12"}
+    PLATFORMS    = {"desktop", "ios", "web", "android"}
+    BACKENDS     = {"gl", "vulkan", "metal", "d3d12"}
+    WINDOW_HOSTS = {"auto", "appkit", "win32", "wayland", "sdl3", "glfw"}
     # Android: `android:screenOrientation` values a target may request.
     ORIENTATIONS = {"unspecified", "landscape", "portrait", "sensorLandscape", "sensorPortrait", "fullSensor", "userLandscape", "userPortrait"}
     # Android: the oldest API level Garnet builds for (Android 10).
@@ -61,12 +62,15 @@ module Garnet::CLI
     getter orientation : String
     # Android: an AndroidManifest.xml used instead of the generated one.
     getter manifest : String?
+    # Desktop windowing host: `auto`, `appkit`, `win32`, `wayland`, `sdl3`, or `glfw`.
+    getter window_host : String
 
     def initialize(@name, @platform = "desktop", @backend = "gl", @entry = nil,
                    @dependencies = [] of String, @flags = [] of String, @link_flags = [] of String,
                    @info_plist = nil, @host = nil, @frameworks = [] of String, @link = [] of String,
                    @deployment_target = "18.0", @preload = [] of String, @title = nil, @shell = nil,
-                   @target_sdk = 35, @orientation = "unspecified", @manifest = nil)
+                   @target_sdk = 35, @orientation = "unspecified", @manifest = nil,
+                   @window_host = "auto")
     end
 
     # The minimum OS version a target on *platform* gets by default.
@@ -77,6 +81,32 @@ module Garnet::CLI
     # The flag that names this target's backend to `flag?` checks.
     def backend_flag : String
       "-Dgarnet_backend_#{backend}"
+    end
+
+    # Resolves `"auto"` to the concrete desktop window host for the current OS
+    # and graphics backend (`appkit` for macOS Metal, `win32` on Windows,
+    # `wayland` on Linux when `WAYLAND_DISPLAY` is set, else `glfw`).
+    def resolved_window_host : String
+      return window_host unless window_host == "auto"
+      {% if flag?(:darwin) %}
+        backend == "metal" ? "appkit" : "glfw"
+      {% elsif flag?(:win32) %}
+        "win32"
+      {% elsif flag?(:linux) %}
+        ENV["WAYLAND_DISPLAY"]?.presence ? "wayland" : "glfw"
+      {% else %}
+        "glfw"
+      {% end %}
+    end
+
+    # The compile-time `-D` flag selecting this target's desktop window host.
+    def host_flag : String
+      "-Dgarnet_host_#{resolved_window_host}"
+    end
+
+    # The `garnet-platform-*` shard implementing this target's window host.
+    def host_shard : String
+      "garnet-platform-#{resolved_window_host}"
     end
 
     def ios? : Bool
@@ -96,12 +126,13 @@ module Garnet::CLI
       deployment_target.to_i? || MINIMUM_ANDROID_API
     end
 
-    # A copy of this target with *name*, *backend*, *flags* and *preload* in
-    # place of its own, for a build profile's renderer, variant, defines,
-    # filtered web content, or macOS Metal editor defaults.
-    def with(*, name : String = @name, backend : String = @backend, flags : Array(String) = @flags, preload : Array(String) = @preload) : ProjectTarget
+    # A copy of this target with *name*, *backend*, *flags*, *preload*, and
+    # *window_host* in place of its own, for a build profile's renderer,
+    # variant, defines, filtered web content, or editor defaults.
+    def with(*, name : String = @name, backend : String = @backend, flags : Array(String) = @flags,
+             preload : Array(String) = @preload, window_host : String = @window_host) : ProjectTarget
       ProjectTarget.new(name, @platform, backend, @entry, @dependencies, flags, @link_flags, @info_plist, @host, @frameworks,
-        @link, @deployment_target, preload, @title, @shell, @target_sdk, @orientation, @manifest)
+        @link, @deployment_target, preload, @title, @shell, @target_sdk, @orientation, @manifest, window_host)
     end
   end
 
@@ -115,7 +146,7 @@ module Garnet::CLI
     ROOT_PREFIX = "project:"
 
     KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
-    TARGET_KEYS = {"platform", "backend", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
+    TARGET_KEYS = {"platform", "backend", "window_host", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
                    "preload", "title", "shell", "target_sdk", "orientation", "manifest"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
     # Platform permissions a project can opt into under `permissions`, each
@@ -280,18 +311,30 @@ module Garnet::CLI
     # The target `garnet edit` (and `garnet scene` / `garnet asset`) builds
     # with. An explicit *name* is always honoured; otherwise on macOS a desktop
     # Metal target is preferred (or derived from the default desktop target) so
-    # the editor presents natively via Metal instead of OpenGL.
-    def editor_target(name : String? = nil) : ProjectTarget
-      return target(name) if name
-      selected = target(nil)
-      {% if flag?(:darwin) %}
-        if selected.platform == "desktop" && selected.backend != "metal"
-          if metal = targets.values.find { |candidate| candidate.platform == "desktop" && candidate.backend == "metal" }
-            return metal
-          end
-          return selected.with(name: "#{selected.name}-metal", backend: "metal")
+    # the editor presents natively via Metal instead of OpenGL. An optional
+    # *window_host* (`--host`) overrides the target's `window_host`.
+    def editor_target(name : String? = nil, *, window_host : String? = nil) : ProjectTarget
+      selected = if name
+                   target(name)
+                 else
+                   base = target(nil)
+                   {% if flag?(:darwin) %}
+                     if base.platform == "desktop" && base.backend != "metal"
+                       targets.values.find { |candidate| candidate.platform == "desktop" && candidate.backend == "metal" } ||
+                         base.with(name: "#{base.name}-metal", backend: "metal")
+                     else
+                       base
+                     end
+                   {% else %}
+                     base
+                   {% end %}
+                 end
+      if host = window_host
+        unless ProjectTarget::WINDOW_HOSTS.includes?(host)
+          raise Error.new("unknown window host #{host.inspect}; expected one of #{ProjectTarget::WINDOW_HOSTS.join(", ")}")
         end
-      {% end %}
+        return selected.with(name: "#{selected.name}-#{host}", window_host: host) unless host == selected.window_host
+      end
       selected
     end
 
@@ -344,8 +387,8 @@ module Garnet::CLI
       extra = [
         "garnet-scene-data",
         "garnet-graphics-stb",
-        "garnet-ui-glfw",
-        "garnet-platform-glfw",
+        "garnet-platform",
+        target.host_shard,
         "garnet-text-harfbuzz",
         "harfbuzz",
         "garnet-jobs",
@@ -692,6 +735,8 @@ module Garnet::CLI
           problems << "#{prefix}platform: expected one of #{ProjectTarget::PLATFORMS.join(", ")}" unless ProjectTarget::PLATFORMS.includes?(platform)
           backend = string(fields, "backend", prefix) || (platform == "ios" ? "metal" : "gl")
           problems << "#{prefix}backend: expected one of #{ProjectTarget::BACKENDS.join(", ")}" unless ProjectTarget::BACKENDS.includes?(backend)
+          window_host = string(fields, "window_host", prefix) || "auto"
+          problems << "#{prefix}window_host: expected one of #{ProjectTarget::WINDOW_HOSTS.join(", ")}" unless ProjectTarget::WINDOW_HOSTS.includes?(window_host)
           problems << "#{prefix}backend: iOS targets use metal" if platform == "ios" && backend != "metal"
           problems << "#{prefix}backend: web targets use gl (WebGL2)" if platform == "web" && backend != "gl"
           problems << "#{prefix}backend: Android targets use gl (GLES 3)" if platform == "android" && backend != "gl"
@@ -725,7 +770,8 @@ module Garnet::CLI
           result[name] = ProjectTarget.new(name, platform, backend, entry,
             strings(fields, "dependencies", prefix), flags, strings(fields, "link_flags", prefix),
             info_plist, host, strings(fields, "frameworks", prefix), strings(fields, "link", prefix),
-            deployment, preload, string(fields, "title", prefix), shell, target_sdk, orientation, manifest)
+            deployment, preload, string(fields, "title", prefix), shell, target_sdk, orientation, manifest,
+            window_host)
         end
         result
       end

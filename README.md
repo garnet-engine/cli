@@ -202,9 +202,11 @@ A target with `"platform": "web"` builds the game for browsers
 - `garnet doctor web` checks Emscripten, curl and Rust's
   `wasm32-unknown-emscripten` target.
 - `garnet run` and `garnet edit` only take desktop targets. On macOS,
-  `garnet edit` (and `garnet scene` / `garnet asset`) defaults to Metal
-  (choosing the project's desktop Metal target, or deriving one from the
-  default desktop target) unless `--target` is passed explicitly.
+  `garnet edit` (and `garnet scene` / `garnet asset`) defaults to Metal and
+  the native `appkit` window host unless `--target` or `--host` is passed.
+  Desktop targets also accept `"window_host"` (`auto`, `appkit`, `win32`,
+  `wayland`, `sdl3`, or `glfw`), and `garnet edit --host HOST` overrides it
+  per invocation.
 
 ## Android builds
 
