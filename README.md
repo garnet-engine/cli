@@ -201,7 +201,10 @@ A target with `"platform": "web"` builds the game for browsers
   always `gl`.
 - `garnet doctor web` checks Emscripten, curl and Rust's
   `wasm32-unknown-emscripten` target.
-- `garnet run` and `garnet edit` only take desktop targets.
+- `garnet run` and `garnet edit` only take desktop targets. On macOS,
+  `garnet edit` (and `garnet scene` / `garnet asset`) defaults to Metal
+  (choosing the project's desktop Metal target, or deriving one from the
+  default desktop target) unless `--target` is passed explicitly.
 
 ## Android builds
 

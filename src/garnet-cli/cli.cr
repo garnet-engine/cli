@@ -472,7 +472,7 @@ module Garnet::CLI
     end
     project = load_project(project_dir)
     profile = project.select_editor_profile(profile_name)
-    Builder.new(project, target).edit(rest + program, release, profile)
+    Builder.new(project, project.editor_target(target)).edit(rest + program, release, profile)
   end
 
   # `garnet scene` options come before the scene command; everything from
@@ -495,7 +495,8 @@ module Garnet::CLI
       options.on("--release", "Optimised editor build") { release = true }
     end
     raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
-    Builder.new(load_project(project_dir), target).scene(command, release)
+    project = load_project(project_dir)
+    Builder.new(project, project.editor_target(target)).scene(command, release)
   end
 
   # `garnet asset ...`: the asset commands of the editor build's headless
@@ -516,7 +517,8 @@ module Garnet::CLI
       options.on("--release", "Optimised editor build") { release = true }
     end
     raise Error.new("Unexpected arguments #{extra.join(" ")}") unless extra.empty?
-    Builder.new(load_project(project_dir), target).scene(["asset"] + command, release)
+    project = load_project(project_dir)
+    Builder.new(project, project.editor_target(target)).scene(["asset"] + command, release)
   end
 
   private def self.test(arguments) : Int32
