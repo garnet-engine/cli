@@ -460,4 +460,26 @@ describe Garnet::CLI::Project do
       error.message.to_s.should contain("a custom editor.entry must require its own plugins")
     end
   end
+
+  it "parses components paths and auto-discovers src/components" do
+    project = parse(VALID.sub(%("icon": "icon.icns",), %("icon": "icon.icns", "components": ["src/game/components", "src/extra.cr"],)))
+    project.components.should eq ["src/game/components", "src/extra.cr"]
+    project.component_roots.should eq [
+      File.expand_path("src/game/components", project.dir),
+      File.expand_path("src/extra.cr", project.dir),
+    ]
+
+    with_tree({
+      "garnet.project.json" => {
+        "schema" => 1, "name" => "CompTest", "app_id" => "org.example.comptest",
+        "scenes" => {"start" => "main"},
+        "targets" => {"desktop" => {"backend" => "gl"}},
+      }.to_json,
+      "src/components/health.cr" => "",
+    }) do |root|
+      loaded = Garnet::CLI::Project.load(root)
+      loaded.components.should be_empty
+      loaded.component_roots.should eq [File.join(root, "src/components")]
+    end
+  end
 end

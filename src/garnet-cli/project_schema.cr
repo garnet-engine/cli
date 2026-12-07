@@ -39,6 +39,17 @@ module Garnet::CLI
                   end
                 end
               end
+              json.field("components") do
+                json.object do
+                  json.field "description", "Pure-data component directories or files hot-loaded dynamically into the editor"
+                  json.field "anyOf" do
+                    json.array do
+                      json.object { json.field "type", "string" }
+                      strings(json, nil)
+                    end
+                  end
+                end
+              end
               json.field("editor") { editor(json) }
               json.field("garnet") { string(json, "Path to the Garnet checkout, for projects outside one") }
               json.field("dependencies") { strings(json, "Shards the game requires directly") }

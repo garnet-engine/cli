@@ -145,7 +145,7 @@ module Garnet::CLI
     # Prefix of the synthetic shard name that stands for a project in a dependency graph.
     ROOT_PREFIX = "project:"
 
-    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
+    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "components", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
     TARGET_KEYS = {"platform", "backend", "window_host", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
                    "preload", "title", "shell", "target_sdk", "orientation", "manifest"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
@@ -183,6 +183,9 @@ module Garnet::CLI
     # Optional Crystal handler files (defining `@[SceneData::Component]` / `@[SceneData::Action]`)
     # automatically required by synthesized `garnet run` and `garnet edit` runners.
     getter handlers : Array(String)
+    # Optional Crystal component files or directories (e.g. `src/components`)
+    # hot-loaded dynamically into the editor without rebuilding it.
+    getter components : Array(String)
     # Optional custom editor entry file, relative to `dir`.
     getter editor_entry : String?
     # Extra shards needed only by the editor build, such as editor plugin
@@ -231,7 +234,20 @@ module Garnet::CLI
                    @editor_dependencies = [] of String, @editor_flags = [] of String,
                    @editor_plugins = [] of String, @editor_profiles = [] of EditorProfile,
                    @default_editor_profile = nil, @permissions = {} of String => String,
-                   @assets_pak = false)
+                   @assets_pak = false, @components = [] of String)
+    end
+
+    # Component directories or files to watch and dynamically load in the
+    # editor: explicit `components` paths when configured, otherwise any
+    # conventional `src/components` or `components` directory that exists.
+    def component_roots : Array(String)
+      unless @components.empty?
+        return @components.map { |path| File.expand_path(path, @dir) }
+      end
+      ["src/components", "components"].compact_map do |candidate|
+        full = File.join(@dir, candidate)
+        full if Dir.exists?(full)
+      end
     end
 
     # Why the game records from the microphone, when it opted in with
@@ -448,6 +464,15 @@ module Garnet::CLI
         end
         handlers = handler_list(object["handlers"]?)
         handlers.each { |h| file("handlers", h) }
+        components = string_or_array(object["components"]?, "components")
+        if @check_files
+          components.each do |c|
+            path = File.expand_path(c, @dir)
+            unless File.exists?(path)
+              problems << "components: #{c.inspect} does not exist"
+            end
+          end
+        end
         editor = editor_config(object["editor"]?)
         scene_paths, start_scene = scenes(object["scenes"]?)
         has_declarative_entry = !handlers.empty? || !scene_paths.empty? || !start_scene.nil? || object.has_key?("scenes")
@@ -470,7 +495,7 @@ module Garnet::CLI
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
           targets, default_target, handlers, editor[:entry], editor[:dependencies], editor[:flags], editor[:plugins],
-          editor[:profiles], editor[:profile], permissions, pak)
+          editor[:profiles], editor[:profile], permissions, pak, components)
       end
 
       # `permissions`: permission name to the usage description players see.
@@ -584,6 +609,10 @@ module Garnet::CLI
       end
 
       private def handler_list(node : JSON::Any?) : Array(String)
+        string_or_array(node, "handlers")
+      end
+
+      private def string_or_array(node : JSON::Any?, field_name : String) : Array(String)
         return [] of String if node.nil? || node.raw.nil?
         if single = node.as_s?
           return [single]
@@ -593,7 +622,7 @@ module Garnet::CLI
             return items.map(&.as_s)
           end
         end
-        problems << "handlers: expected a file path string or an array of strings"
+        problems << "#{field_name}: expected a path string or an array of strings"
         [] of String
       end
 
