@@ -287,8 +287,21 @@ module Garnet::CLI
         environment["GARNET_PROFILE"] = session
       end
       @log.puts "garnet: running #{executable}"
-      status = Process.run(executable, arguments, env: environment, chdir: packaged ? File.dirname(executable) : @project.dir,
+      child = Process.new(executable, arguments, env: environment, chdir: packaged ? File.dirname(executable) : @project.dir,
         input: Process::Redirect::Inherit, output: @log, error: @log)
+      {% unless flag?(:win32) %}
+        Signal::TERM.trap do
+          child.terminate(graceful: true) unless child.terminated?
+        rescue RuntimeError
+        end
+      {% end %}
+      status = begin
+        child.wait
+      ensure
+        {% unless flag?(:win32) %}
+          Signal::TERM.reset
+        {% end %}
+      end
       if session
         @log.puts File.exists?(session) ? "garnet: profile session: #{session}" : "garnet: no profile session was written to #{session}"
       end

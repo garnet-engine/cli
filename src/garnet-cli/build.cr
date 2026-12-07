@@ -444,12 +444,28 @@ module Garnet::CLI
         Dir.mkdir_p(File.dirname(recorded))
         environment["GARNET_PROFILE"] = recorded
       end
-      status = Process.run(executable, arguments, env: environment, chdir: project.dir, input: Process::Redirect::Inherit,
-        output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      status = run_player_process(executable, arguments, environment, project.dir)
       if recorded
         context.output.puts File.exists?(recorded) ? "garnet: profile session: #{recorded}" : "garnet: no profile session was written to #{recorded}"
       end
       status.exit_code? || 1
+    end
+
+    private def run_player_process(executable : String, arguments : Array(String),
+                                   environment : Hash(String, String), chdir : String) : Process::Status
+      child = Process.new(executable, arguments, env: environment, chdir: chdir,
+        input: Process::Redirect::Inherit, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
+      {% unless flag?(:win32) %}
+        Signal::TERM.trap do
+          child.terminate(graceful: true) unless child.terminated?
+        rescue RuntimeError
+        end
+      {% end %}
+      child.wait
+    ensure
+      {% unless flag?(:win32) %}
+        Signal::TERM.reset
+      {% end %}
     end
 
     # Runs the project's specs (or *files*) with this target's flags.
