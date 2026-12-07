@@ -145,7 +145,7 @@ module Garnet::CLI
     # Prefix of the synthetic shard name that stands for a project in a dependency graph.
     ROOT_PREFIX = "project:"
 
-    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "components", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
+    KEYS        = {"$schema", "schema", "name", "app_id", "version", "build", "executable", "entry", "handlers", "components", "plugins", "editor", "garnet", "dependencies", "assets", "resources", "scenes", "icon", "specs", "targets", "default_target", "permissions"}
     TARGET_KEYS = {"platform", "backend", "window_host", "entry", "dependencies", "flags", "link_flags", "info_plist", "host", "frameworks", "link", "deployment_target",
                    "preload", "title", "shell", "target_sdk", "orientation", "manifest"}
     EDITOR_KEYS = {"entry", "dependencies", "flags", "plugins", "profiles", "profile"}
@@ -186,6 +186,9 @@ module Garnet::CLI
     # Optional Crystal component files or directories (e.g. `src/components`)
     # hot-loaded dynamically into the editor without rebuilding it.
     getter components : Array(String)
+    # Optional Crystal gameplay plugin files or directories (e.g. `src/plugins`)
+    # hot-loaded dynamically into the editor Preview without rebuilding it.
+    getter plugins : Array(String)
     # Optional custom editor entry file, relative to `dir`.
     getter editor_entry : String?
     # Extra shards needed only by the editor build, such as editor plugin
@@ -234,7 +237,7 @@ module Garnet::CLI
                    @editor_dependencies = [] of String, @editor_flags = [] of String,
                    @editor_plugins = [] of String, @editor_profiles = [] of EditorProfile,
                    @default_editor_profile = nil, @permissions = {} of String => String,
-                   @assets_pak = false, @components = [] of String)
+                   @assets_pak = false, @components = [] of String, @plugins = [] of String)
     end
 
     # Component directories or files to watch and dynamically load in the
@@ -245,6 +248,19 @@ module Garnet::CLI
         return @components.map { |path| File.expand_path(path, @dir) }
       end
       ["src/components", "components"].compact_map do |candidate|
+        full = File.join(@dir, candidate)
+        full if Dir.exists?(full)
+      end
+    end
+
+    # Gameplay plugin directories or files to watch and dynamically hot-load
+    # in the editor Preview: explicit `plugins` paths when configured, otherwise
+    # any conventional `src/plugins` or `plugins` directory that exists.
+    def plugin_roots : Array(String)
+      unless @plugins.empty?
+        return @plugins.map { |path| File.expand_path(path, @dir) }
+      end
+      ["src/plugins", "plugins"].compact_map do |candidate|
         full = File.join(@dir, candidate)
         full if Dir.exists?(full)
       end
@@ -473,6 +489,15 @@ module Garnet::CLI
             end
           end
         end
+        plugins = string_or_array(object["plugins"]?, "plugins")
+        if @check_files
+          plugins.each do |p|
+            path = File.expand_path(p, @dir)
+            unless File.exists?(path)
+              problems << "plugins: #{p.inspect} does not exist"
+            end
+          end
+        end
         editor = editor_config(object["editor"]?)
         scene_paths, start_scene = scenes(object["scenes"]?)
         has_declarative_entry = !handlers.empty? || !scene_paths.empty? || !start_scene.nil? || object.has_key?("scenes")
@@ -495,7 +520,7 @@ module Garnet::CLI
         Project.new(@dir, name, app_id, version, build, executable, entry, garnet, dependencies,
           asset_roots, asset_manifest, embedded, resources, scene_paths, start_scene, icon, specs,
           targets, default_target, handlers, editor[:entry], editor[:dependencies], editor[:flags], editor[:plugins],
-          editor[:profiles], editor[:profile], permissions, pak, components)
+          editor[:profiles], editor[:profile], permissions, pak, components, plugins)
       end
 
       # `permissions`: permission name to the usage description players see.

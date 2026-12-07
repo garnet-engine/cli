@@ -482,4 +482,26 @@ describe Garnet::CLI::Project do
       loaded.component_roots.should eq [File.join(root, "src/components")]
     end
   end
+
+  it "parses plugins paths and auto-discovers src/plugins" do
+    project = parse(VALID.sub(%("icon": "icon.icns",), %("icon": "icon.icns", "plugins": ["src/gameplay/plugins", "src/extra_plugin.cr"],)))
+    project.plugins.should eq ["src/gameplay/plugins", "src/extra_plugin.cr"]
+    project.plugin_roots.should eq [
+      File.expand_path("src/gameplay/plugins", project.dir),
+      File.expand_path("src/extra_plugin.cr", project.dir),
+    ]
+
+    with_tree({
+      "garnet.project.json" => {
+        "schema" => 1, "name" => "PlugTest", "app_id" => "org.example.plugtest",
+        "scenes" => {"start" => "main"},
+        "targets" => {"desktop" => {"backend" => "gl"}},
+      }.to_json,
+      "src/plugins/spin.cr" => "",
+    }) do |root|
+      loaded = Garnet::CLI::Project.load(root)
+      loaded.plugins.should be_empty
+      loaded.plugin_roots.should eq [File.join(root, "src/plugins")]
+    end
+  end
 end
