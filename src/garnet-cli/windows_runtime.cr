@@ -137,7 +137,7 @@ module Garnet::CLI
                                          when PE32_PLUS then {108, 112}
                                          else                raise FormatError.new("unknown PE optional header magic 0x#{magic.to_s(16)}")
                                          end
-        count = Math.min(u32(optional + count_offset), 16_u32)
+        count = ::Math.min(u32(optional + count_offset), 16_u32)
         count.times do |index|
           entry = optional + directory_offset + index * 8
           @directories << {u32(entry), u32(entry + 4)}
@@ -147,7 +147,7 @@ module Garnet::CLI
           entry = table + index * 40
           virtual_size = u32(entry + 8)
           raw_size = u32(entry + 16)
-          @sections << Section.new(u32(entry + 12), Math.max(virtual_size, raw_size), u32(entry + 20))
+          @sections << Section.new(u32(entry + 12), ::Math.max(virtual_size, raw_size), u32(entry + 20))
         end
       end
 
