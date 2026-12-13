@@ -1,5 +1,10 @@
 require "./spec_helper"
 
+# The workspace compiles the CLI and garnet-math specs in one program.
+# Keep that namespace present when testing the PE reader on its own too.
+module Garnet::Math
+end
+
 # A minimal PE32+ image with one `.idata` section: an import table naming
 # *imports* and a delay-load table naming *delayed*.
 private def pe_image(imports : Array(String), delayed = [] of String) : Bytes

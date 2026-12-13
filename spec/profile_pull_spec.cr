@@ -6,7 +6,7 @@ private alias Pull = Garnet::CLI::ProfilePull
 private class FakeRunner < Garnet::CLI::ProfilePull::Runner
   getter calls = [] of Array(String)
   # Results by the first arguments that match, in order.
-  property results = [] of {Array(String), Pull::Result}
+  getter results = [] of {Array(String), Pull::Result}
   # Bytes `run_to_file` writes, by the file name at the end of the command.
   property files = {} of String => Bytes
   # JSON `--json-output` files receive, by command (`list` or `files`).
@@ -85,7 +85,8 @@ describe Garnet::CLI::ProfilePull do
     puller = Pull.new(pull_project, :android, destination: Dir.tempdir, runner: runner, env: ENV_WITHOUT_SDK)
     expect_raises(Garnet::CLI::Error, /not debuggable.*Profiling builds are debuggable/) { puller.pull }
 
-    runner.results = [{["adb", "shell"], ok("assets.json\n")}]
+    runner.results.clear
+    runner.results << {["adb", "shell"], ok("assets.json\n")}
     expect_raises(Garnet::CLI::Error, /No profile sessions on the android device for org.example.9-lives/) { puller.pull }
   end
 
