@@ -30,11 +30,8 @@ module Garnet::CLI
       @context.output.puts "garnet: building #{target} from #{shard_name}"
       arguments = ["build", Path[shard.dir, main].normalize.to_s, "-o", output]
       Builder.host_link_flags.each { |flag| arguments << "--link-flags=#{flag}" }
-      STDERR.puts "tool builder: resolving compiler paths"
       environment = @context.environment(graph, File.join(@context.state_dir, "crystal-cache", "tools", shard_name))
-      STDERR.puts "tool builder: starting compiler"
       status = run_crystal_build(arguments, environment, dir, shard.dir)
-      STDERR.puts "tool builder: compiler returned"
       raise Error.new("Building #{target} failed (exit #{status.exit_code? || "signal"})") unless status.success?
       File.write(stamp, signature)
       output
@@ -56,7 +53,6 @@ module Garnet::CLI
         status = File.open(log_path, "w") do |file|
           Process.run("crystal", arguments, env: environment, chdir: chdir, output: file, error: file)
         end
-        STDERR.puts "tool builder: collecting log"
         @context.output << File.read(log_path) if File.file?(log_path)
         status
       ensure

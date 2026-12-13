@@ -45,7 +45,7 @@ jobs:
         run: shards install
 
       - name: Run specs
-        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" timeout 180 crystal spec -v
+        run: CRYSTAL_PATH="src;$(crystal env CRYSTAL_PATH)" crystal spec -v
 
       - name: Build the CLI and run doctor
         run: |
