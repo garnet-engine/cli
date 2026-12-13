@@ -10,6 +10,7 @@ first use. See `docs/getting-started.md` for the workflow and
 
 | File | Responsibility |
 | --- | --- |
+| `src/component_loader.cr`, `preview_runner.cr`, `worker_output.cr` | Editor workers reserve stdout for JSON replies and direct project output to stderr on Unix and Windows. |
 | `src/garnet-cli/manifest.cr` | shard.yml parsing |
 | `src/garnet-cli/workspace.cr` | shard discovery and requirement resolution |
 | `src/garnet-cli/graph.cr` | transitive dependency graph |
