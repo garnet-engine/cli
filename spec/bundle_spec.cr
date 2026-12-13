@@ -24,6 +24,25 @@ describe Garnet::CLI::Notices do
 end
 
 describe Garnet::CLI::Bundler do
+  it "leaves a loadable runtime project in Resources when build inputs are filtered out" do
+    with_tree({
+      "garnet.project.json" => %({"schema":1,"name":"Tide","app_id":"org.example.tide","entry":"main.cr","assets":{"roots":["."]},"scenes":{"paths":["scenes/sea.json"],"start":"sea"},"targets":{"metal":{"platform":"desktop","backend":"metal"},"gl":{"platform":"desktop","backend":"gl"}}}),
+      "main.cr"             => "",
+      "scenes/sea.json"     => "{}",
+    }) do |root|
+      project = Garnet::CLI::Project.load(root)
+      builder = Garnet::CLI::Builder.new(project, "metal")
+      builder.content_rules = Garnet::CLI::ContentRules.new(includes: ["scenes/**"], compression: "none")
+      resources = File.join(root, ".dist/Resources")
+      Garnet::CLI::Bundler.new(builder).stage_content(resources)
+      File.exists?(File.join(resources, "main.cr")).should be_false
+      runtime = Garnet::CLI::Project.load(resources)
+      runtime.targets.keys.should eq(["metal"])
+      runtime.start_scene.should eq("sea")
+      runtime.custom_entry?.should be_nil
+    end
+  end
+
   it "writes an escaped Info.plist from the project" do
     project = Garnet::CLI::Project.parse(%({"schema": 1, "name": "Salt & Sea", "app_id": "org.example.salt", "executable": "Salt",
       "entry": "main.cr", "icon": "art/Salt.icns", "targets": {"desktop": {}}}), "/game", check_files: false)

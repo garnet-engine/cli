@@ -8,7 +8,7 @@
 
 class Crystal::Repl
   class PryReader
-    property color : Bool = false
+    property? color : Bool = false
     property prompt_info : String = ""
 
     def initialize(*args, **kwargs)
@@ -24,7 +24,7 @@ class Crystal::Repl
 end
 
 class Crystal::ReplReader
-  property color : Bool = false
+  property? color : Bool = false
 
   def initialize(*, repl)
   end
@@ -115,7 +115,7 @@ class Crystal::Repl
 
   def compile_cached_call(expression : String) : CachedCall
     parser = new_parser(expression)
-    node = parser.parse.not_nil!
+    node = parser.parse || raise ArgumentError.new("Expected a callable expression")
     @main_visitor = MainVisitor.new(from_main_visitor: @main_visitor)
     node = @program.normalize(node)
     node = @program.semantic(node, main_visitor: @main_visitor)
@@ -142,7 +142,7 @@ class Crystal::Repl
 end
 
 module Garnet::PreviewRunner
-  BOOT_PRELUDE = <<-CR
+  BOOT_PRELUDE = <<-'CR'
     require "json"
     require "garnet-ecs"
     require "garnet-reflect"
@@ -173,16 +173,16 @@ module Garnet::PreviewRunner
           self.value = %copy
           %argument
         {% elsif call.args.empty? && call.named_args.nil? && !call.block %}
-          \\{% if T.instance_vars.any? { |ivar| ivar.name.stringify == {{call.name.stringify}} } %}
+          \{% if T.instance_vars.any? { |ivar| ivar.name.stringify == {{call.name.stringify}} } %}
             %v = value
             %v.{{call.name.id}}
-          \\{% else %}
+          \{% else %}
             %before = value
             %copy = %before
             %result = %copy.{{call.name.id}}
             self.value = %copy unless %copy == %before
             %result
-          \\{% end %}
+          \{% end %}
         {% else %}
           %before = value
           %copy = %before
@@ -578,7 +578,7 @@ module Garnet::PreviewRunner
             attacher.call(w)
             nil
           rescue ex
-            "Plugin \#{name} build failed: \#{ex.message || ex.class.name}"
+            "Plugin #{name} build failed: #{ex.message || ex.class.name}"
           end
         end
       end
@@ -624,13 +624,13 @@ module Garnet::PreviewRunner
         when "stop_session"
           handle_stop_session
         else
-          JSON.build { |j| j.object { j.field("event", "error"); j.field("message", "Unknown RT command: \#{cmd}") } }
+          JSON.build { |j| j.object { j.field("event", "error"); j.field("message", "Unknown RT command: #{cmd}") } }
         end
       rescue ex
         JSON.build do |j|
           j.object do
             j.field("event", "error")
-            j.field("message", "\#{ex.class.name}: \#{ex.message}")
+            j.field("message", "#{ex.class.name}: #{ex.message}")
           end
         end
       end
@@ -695,7 +695,7 @@ module Garnet::PreviewRunner
               attacher.call(world)
               attached << pname
             rescue ex
-              errors << "Plugin \#{pname} failed to build: \#{ex.message || ex.class.name}"
+              errors << "Plugin #{pname} failed to build: #{ex.message || ex.class.name}"
             end
           end
         end
@@ -791,7 +791,7 @@ module Garnet::PreviewRunner
                   end
                 end
               rescue ex
-                errors << "Decode \#{id}.\#{cid}: \#{ex.message}"
+                errors << "Decode #{id}.#{cid}: #{ex.message}"
               end
             end
           end
@@ -873,7 +873,7 @@ module Garnet::PreviewRunner
         begin
           world.frame(dt)
         rescue ex
-          errors << "Runtime error in gameplay system: \#{ex.class.name}: \#{ex.message}"
+          errors << "Runtime error in gameplay system: #{ex.class.name}: #{ex.message}"
         end
 
         # Discover newly spawned entities from user gameplay systems
@@ -882,7 +882,7 @@ module Garnet::PreviewRunner
           next if ent.dead?
           packed = ent.object_id
           unless @@entity_to_id.has_key?(packed)
-            new_id = "dyn_\#{@@next_dyn_id}"
+            new_id = "dyn_#{@@next_dyn_id}"
             @@next_dyn_id += 1
             @@id_to_entity[new_id] = ent
             @@entity_to_id[packed] = new_id
@@ -1124,7 +1124,7 @@ module Garnet::PreviewRunner
         end
       end
     end
-  CR
+    CR
 
   record TypeSig,
     full_name : String,
@@ -1187,6 +1187,10 @@ module Garnet::PreviewRunner
       end
     end
 
+    private def matches_include?(names : Array(String), namespace : String, name : String) : Bool
+      names.last? == name && (names.includes?(namespace) || names.size == 1)
+    end
+
     private def collect_body(body : Crystal::ASTNode, ns : Array(String), ivars : Hash(String, String)) : {Bool, Bool}
       inc_reflect = false
       inc_plugin = false
@@ -1196,26 +1200,30 @@ module Garnet::PreviewRunner
         when Crystal::Include
           if expr.name.is_a?(Crystal::Path)
             names = expr.name.as(Crystal::Path).names
-            inc_reflect = true if names.last? == "Object" && (names.includes?("Reflect") || names == ["Object"])
-            inc_plugin = true if names.last? == "Plugin" && (names.includes?("Garnet") || names == ["Plugin"])
+            inc_reflect = true if matches_include?(names, "Reflect", "Object")
+            inc_plugin = true if matches_include?(names, "Garnet", "Plugin")
           end
         when Crystal::TypeDeclaration
           ivars[expr.var.to_s.lchop('@')] = "#{expr.declared_type}=#{expr.value}"
         when Crystal::Call
-          if expr.obj.nil? && {"getter", "property", "setter", "getter?", "property?"}.includes?(expr.name)
-            expr.args.each do |arg|
-              if arg.is_a?(Crystal::TypeDeclaration)
-                ivars[arg.var.to_s.lchop('@')] = "#{arg.declared_type}=#{arg.value}"
-              elsif arg.is_a?(Crystal::Assign)
-                ivars[arg.target.to_s.lchop('@')] = "=#{arg.value}"
-              end
-            end
-          end
+          collect_accessors(expr, ivars)
         when Crystal::ModuleDef, Crystal::ClassDef, Crystal::EnumDef, Crystal::Alias
           visit(expr, ns)
         end
       end
       {inc_reflect, inc_plugin}
+    end
+
+    private def collect_accessors(expr : Crystal::Call, ivars : Hash(String, String)) : Nil
+      if expr.obj.nil? && {"getter", "property", "setter", "getter?", "property?"}.includes?(expr.name)
+        expr.args.each do |arg|
+          if arg.is_a?(Crystal::TypeDeclaration)
+            ivars[arg.var.to_s.lchop('@')] = "#{arg.declared_type}=#{arg.value}"
+          elsif arg.is_a?(Crystal::Assign)
+            ivars[arg.target.to_s.lchop('@')] = "=#{arg.value}"
+          end
+        end
+      end
     end
 
     private def push_ns(base : Array(String), path : Crystal::Path) : Array(String)
@@ -1334,24 +1342,8 @@ module Garnet::PreviewRunner
       end
     end
 
-    private def handle_load_code(comp_paths : Array(String), plug_paths : Array(String)) : Nil
-      if @loaded_any || @dirty_active
-        emit_need_fresh_repl("reload_code", include_snapshot: true)
-        return
-      end
-
-      t0 = Time.instant
-      @loaded_any = true
-      @component_files.clear
-      @plugin_files.clear
-      @signatures.clear
-
-      errors = [] of RunnerError
-      batch = [] of {String, String}
-      parsed = {} of String => FileSig
-      plug_set = plug_paths.map { |p| File.expand_path(p) }.to_set
-
-      all_paths = (comp_paths + plug_paths).map { |p| File.expand_path(p) }.uniq.sort!
+    private def parse_files(paths : Array(String), batch : Array({String, String}), parsed : Hash(String, FileSig), errors : Array(RunnerError)) : Nil
+      all_paths = paths.map { |file| File.expand_path(file) }.uniq!.sort!
       all_paths.each do |path|
         unless File.file?(path)
           errors << RunnerError.new(path, nil, nil, "File does not exist")
@@ -1367,6 +1359,26 @@ module Garnet::PreviewRunner
         batch << {path, source}
         parsed[path] = sig
       end
+    end
+
+    private def handle_load_code(comp_paths : Array(String), plug_paths : Array(String)) : Nil
+      if @loaded_any || @dirty_active
+        emit_need_fresh_repl("reload_code", include_snapshot: true)
+        return
+      end
+
+      t0 = Time.instant
+      @loaded_any = true
+      @component_files.clear
+      @plugin_files.clear
+      @signatures.clear
+
+      errors = [] of RunnerError
+      batch = [] of {String, String}
+      parsed = {} of String => FileSig
+      plug_set = plug_paths.map { |file| File.expand_path(file) }.to_set
+
+      parse_files(comp_paths + plug_paths, batch, parsed, errors)
 
       unless batch.empty?
         begin
@@ -1422,6 +1434,24 @@ module Garnet::PreviewRunner
       end
     end
 
+    private def clear_plugin_cache(plugin_names : Array(String)) : Nil
+      # Clear cached CompiledDefs for World#add_plugin and reloaded plugin types
+      # so re-attaching invokes the newly evaluated `build` method body.
+      @active.context.defs.reject! do |a_def, _|
+        a_def.name == "add_plugin" || a_def.name == "require_plugin" ||
+          plugin_names.includes?(a_def.owner.to_s)
+      end
+      @active.context.multidispatchs.clear
+    end
+
+    private def detach_plugins(plugin_names : Array(String)) : Nil
+      # 1. Detach old plugin instances (unregisters systems while preserving live world entities!)
+      unless plugin_names.empty?
+        detach_code = plugin_names.map { |plugin| "::Garnet::PreviewRT.detach_plugin(#{plugin.inspect})" }.join("\n")
+        @active.eval_source(detach_code, "<rt-detach>", wrap_file: false) rescue nil
+      end
+    end
+
     private def handle_reload_plugin(raw_path : String) : Nil
       t0 = Time.instant
       path = File.expand_path(raw_path)
@@ -1448,11 +1478,7 @@ module Garnet::PreviewRunner
       # Tier 1 live in-place plugin hot-swap!
       plugin_names = new_sig.types.values.select(&.includes_plugin).map(&.full_name)
 
-      # 1. Detach old plugin instances (unregisters systems while preserving live world entities!)
-      unless plugin_names.empty?
-        detach_code = plugin_names.map { |p| "::Garnet::PreviewRT.detach_plugin(#{p.inspect})" }.join("\n")
-        @active.eval_source(detach_code, "<rt-detach>", wrap_file: false) rescue nil
-      end
+      detach_plugins(plugin_names)
 
       # 2. Re-evaluate updated plugin methods in-place
       begin
@@ -1461,7 +1487,7 @@ module Garnet::PreviewRunner
         @dirty_active = true
         # Re-attach previous plugin if possible so Preview doesn't go dead
         unless plugin_names.empty?
-          reattach = plugin_names.map { |p| "::Garnet::PreviewRT.attach_plugin(#{p.inspect})" }.join("\n")
+          reattach = plugin_names.map { |plugin| "::Garnet::PreviewRT.attach_plugin(#{plugin.inspect})" }.join("\n")
           @active.eval_source(reattach, "<rt-reattach>", wrap_file: false) rescue nil
         end
         err = code_error(path, ex)
@@ -1476,14 +1502,27 @@ module Garnet::PreviewRunner
       @plugin_files[path] = source
       @signatures[path] = new_sig
       @dispatch_call = nil
-      # Clear cached CompiledDefs for World#add_plugin and reloaded plugin types
-      # so re-attaching invokes the newly evaluated `build` method body.
-      @active.context.defs.reject! do |a_def, _|
-        a_def.name == "add_plugin" || a_def.name == "require_plugin" ||
-          plugin_names.any? { |pn| a_def.owner.to_s == pn }
-      end
-      @active.context.multidispatchs.clear
+      clear_plugin_cache(plugin_names)
 
+      attach_errors = reattach_plugins(path, plugin_names)
+
+      sys_res = @active.eval_source(%(::JSON.build { |j| ::Garnet::PreviewRT.systems_json(j) }), "<rt-sys>", wrap_file: false)
+      sys_json = sys_res.value.try(&.value).as?(String) || "[]"
+      elapsed_ms = (Time.instant - t0).total_milliseconds
+
+      emit_json do |j|
+        j.object do
+          j.field("event", "reloaded")
+          j.field("tier", 1)
+          j.field("elapsed_ms", elapsed_ms.round(2))
+          j.field("plugins", plugin_names)
+          j.field("systems") { j.raw(sys_json) }
+          j.field("errors") { write_errors(j, attach_errors) }
+        end
+      end
+    end
+
+    private def reattach_plugins(path : String, plugin_names : Array(String)) : Array(RunnerError)
       # 3. Re-register and re-attach updated plugin instances to the running world
       #    using freshly compiled calls so Crystal::Repl binds to the new `build` body.
       attach_errors = [] of RunnerError
@@ -1519,20 +1558,7 @@ module Garnet::PreviewRunner
         end
       end
 
-      sys_res = @active.eval_source(%(::JSON.build { |j| ::Garnet::PreviewRT.systems_json(j) }), "<rt-sys>", wrap_file: false)
-      sys_json = sys_res.value.try(&.value).as?(String) || "[]"
-      elapsed_ms = (Time.instant - t0).total_milliseconds
-
-      emit_json do |j|
-        j.object do
-          j.field("event", "reloaded")
-          j.field("tier", 1)
-          j.field("elapsed_ms", elapsed_ms.round(2))
-          j.field("plugins", plugin_names)
-          j.field("systems") { j.raw(sys_json) }
-          j.field("errors") { write_errors(j, attach_errors) }
-        end
-      end
+      attach_errors
     end
 
     private def register_all_discovered : {Array(String), Array(String), Array(RunnerError)}
@@ -1668,7 +1694,7 @@ module Garnet::PreviewRunner
       if msg.empty?
         ex.color = false
         ex.error_trace = false
-        msg = ex.to_s.lines.reverse.find { |l| l.starts_with?("Error:") } || ex.to_s.strip
+        msg = ex.to_s.lines.reverse!.find(&.starts_with?("Error:")) || ex.to_s.strip
       end
       RunnerError.new(path, line, column, msg.strip)
     end
