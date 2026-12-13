@@ -14,16 +14,24 @@ end
 describe Garnet::CLI::ToolBuilder do
   it "builds a shard's target once and rebuilds when its sources change" do
     tool_workspace(%(puts "first"\nexit 4\n)) do |root, tools, log|
+      STDERR.puts "tool target: compiling the tool"
       executable = tools.executable("tooly", "tooly-run")
       executable.should eq(Garnet::CLI::Host.executable(File.join(root, ".garnet", "tools", "tooly", "tooly-run")))
+      STDERR.puts "tool target: running the tool"
       io = IO::Memory.new
       Process.run(executable, output: io).exit_code.should eq(4)
       io.to_s.should eq("first\n")
       log.to_s.scan("building tooly-run").size.should eq(1)
+      STDERR.puts "tool target: reusing the tool"
       tools.executable("tooly", "tooly-run")
       log.to_s.scan("building tooly-run").size.should eq(1)
+      STDERR.puts "tool target: editing the tool"
       File.write(File.join(root, "tooly/src/main.cr"), %(exit 5\n))
-      Process.run(tools.executable("tooly", "tooly-run")).exit_code.should eq(5)
+      STDERR.puts "tool target: rebuilding the tool"
+      rebuilt = tools.executable("tooly", "tooly-run")
+      STDERR.puts "tool target: running the rebuilt tool"
+      Process.run(rebuilt).exit_code.should eq(5)
+      STDERR.puts "tool target: checking the build count"
       log.to_s.scan("building tooly-run").size.should eq(2)
     end
   end
