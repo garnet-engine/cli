@@ -48,6 +48,7 @@ class Crystal::ReplReader
 end
 
 require "json"
+require "./worker_output"
 require "compiler/crystal/annotatable"
 require "compiler/crystal/program"
 require "compiler/crystal/tools/dependencies"
@@ -924,25 +925,5 @@ module Garnet::ComponentLoader
   end
 end
 
-{% if flag?(:unix) %}
-  lib GarnetLoaderPosix
-    fun dup(oldfd : LibC::Int) : LibC::Int
-  end
-{% end %}
-
-def open_protocol_out : IO
-  {% if flag?(:unix) %}
-    protocol_fd = GarnetLoaderPosix.dup(STDOUT.fd)
-    raise IO::Error.from_errno("dup") if protocol_fd < 0
-    out = IO::FileDescriptor.new(protocol_fd)
-    out.sync = true
-    STDOUT.reopen(STDERR)
-    out
-  {% else %}
-    STDOUT.sync = true
-    STDOUT
-  {% end %}
-end
-
-server = Garnet::ComponentLoader::Server.new(open_protocol_out)
+server = Garnet::ComponentLoader::Server.new(Garnet::WorkerOutput.open)
 server.run(STDIN)

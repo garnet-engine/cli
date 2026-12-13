@@ -23,7 +23,9 @@ describe Garnet::CLI::ToolBuilder do
       tools.executable("tooly", "tooly-run")
       log.to_s.scan("building tooly-run").size.should eq(1)
       File.write(File.join(root, "tooly/src/main.cr"), %(exit 5\n))
-      Process.run(tools.executable("tooly", "tooly-run")).exit_code.should eq(5)
+      rebuilt = tools.executable("tooly", "tooly-run")
+      rebuilt.should eq executable
+      Process.run(rebuilt).exit_code.should eq(5)
       log.to_s.scan("building tooly-run").size.should eq(2)
     end
   end
