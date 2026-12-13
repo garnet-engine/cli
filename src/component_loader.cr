@@ -22,7 +22,7 @@
 
 class Crystal::Repl
   class PryReader
-    property color : Bool = false
+    property? color : Bool = false
     property prompt_info : String = ""
 
     def initialize(*args, **kwargs)
@@ -38,7 +38,7 @@ class Crystal::Repl
 end
 
 class Crystal::ReplReader
-  property color : Bool = false
+  property? color : Bool = false
 
   def initialize(*, repl)
   end
@@ -265,7 +265,7 @@ module Garnet::ComponentLoader
 
       _ = Warmup.reflect_type_info.to_json
     end
-  CR
+    CR
 
   record FieldSignature,
     type_str : String,
@@ -342,7 +342,7 @@ module Garnet::ComponentLoader
           includes_reflect = collect_type_body(node.body, child_ns, fields)
         end
 
-        is_comp_super = superclass == "Garnet::Component" || superclass == "::Garnet::Component" || superclass == "Component"
+        is_comp_super = {"Garnet::Component", "::Garnet::Component", "Component"}.includes?(superclass)
 
         @types[full_name] = TypeSignature.new(
           full_name: full_name,
@@ -387,21 +387,7 @@ module Garnet::ComponentLoader
           end
           anns = [] of Crystal::Annotation
         when Crystal::Call
-          if expr.obj.nil? && {"getter", "property", "setter", "getter?", "property?"}.includes?(expr.name)
-            has_field = anns.any? { |a| annotation_matches?(a, "Field") }
-            expr.args.each do |arg|
-              case arg
-              when Crystal::TypeDeclaration
-                record_decl(arg, anns, fields, force_field: has_field)
-              when Crystal::Assign
-                var_name = arg.target.to_s.lchop('@')
-                fields[var_name] = FieldSignature.new("", arg.value.to_s, has_field)
-              when Crystal::Var, Crystal::SymbolLiteral, Crystal::StringLiteral
-                var_name = arg.to_s.lchop(':').lchop('@')
-                fields[var_name] ||= FieldSignature.new("", "", has_field)
-              end
-            end
-          end
+          record_accessors(expr, anns, fields)
           anns = [] of Crystal::Annotation
         when Crystal::ModuleDef, Crystal::ClassDef, Crystal::EnumDef, Crystal::Alias
           visit(expr, namespace, anns)
@@ -412,6 +398,24 @@ module Garnet::ComponentLoader
       end
 
       includes_reflect
+    end
+
+    private def record_accessors(expr : Crystal::Call, anns : Array(Crystal::Annotation), fields : Hash(String, FieldSignature)) : Nil
+      if expr.obj.nil? && {"getter", "property", "setter", "getter?", "property?"}.includes?(expr.name)
+        has_field = anns.any? { |a| annotation_matches?(a, "Field") }
+        expr.args.each do |arg|
+          case arg
+          when Crystal::TypeDeclaration
+            record_decl(arg, anns, fields, force_field: has_field)
+          when Crystal::Assign
+            var_name = arg.target.to_s.lchop('@')
+            fields[var_name] = FieldSignature.new("", arg.value.to_s, has_field)
+          when Crystal::Var, Crystal::SymbolLiteral, Crystal::StringLiteral
+            var_name = arg.to_s.lchop(':').lchop('@')
+            fields[var_name] ||= FieldSignature.new("", "", has_field)
+          end
+        end
+      end
     end
 
     private def record_decl(decl : Crystal::TypeDeclaration, anns : Array(Crystal::Annotation), fields : Hash(String, FieldSignature), *, force_field : Bool = false) : Nil
@@ -451,21 +455,30 @@ module Garnet::ComponentLoader
     old_sig.types.each do |name, old_type|
       new_type = new_sig.types[name]?
       return true unless new_type
-      return true if old_type.kind != new_type.kind
-      return true if old_type.superclass != new_type.superclass
-      return true if old_type.has_type_annotation && !new_type.has_type_annotation
-      return true if old_type.includes_reflect != new_type.includes_reflect
-      return true if !old_type.is_component_super && old_type != new_type
-
-      old_type.fields.each do |field_name, old_field|
-        new_field = new_type.fields[field_name]?
-        return true unless new_field
-        return true if old_field.type_str != new_field.type_str
-        return true if old_field.default_str != new_field.default_str
-        return true if old_field.has_reflect_field && !new_field.has_reflect_field
-      end
+      return true if type_changed?(old_type, new_type)
     end
 
+    false
+  end
+
+  private def self.type_changed?(old_type : TypeSignature, new_type : TypeSignature) : Bool
+    return true if old_type.kind != new_type.kind
+    return true if old_type.superclass != new_type.superclass
+    return true if old_type.has_type_annotation && !new_type.has_type_annotation
+    return true if old_type.includes_reflect != new_type.includes_reflect
+    return true if !old_type.is_component_super && old_type != new_type
+
+    changed_fields?(old_type, new_type)
+  end
+
+  private def self.changed_fields?(old_type : TypeSignature, new_type : TypeSignature) : Bool
+    old_type.fields.each do |field_name, old_field|
+      new_field = new_type.fields[field_name]?
+      return true unless new_field
+      return true if old_field.type_str != new_field.type_str
+      return true if old_field.default_str != new_field.default_str
+      return true if old_field.has_reflect_field && !new_field.has_reflect_field
+    end
     false
   end
 
@@ -526,6 +539,28 @@ module Garnet::ComponentLoader
       emit_error("", nil, nil, "Loader error: #{ex.message}")
     end
 
+    private def expanded_paths(paths : Array(String)) : Array(String)
+      paths.map { |file| File.expand_path(file) }.uniq!.sort!
+    end
+
+    private def parse_files(paths : Array(String), valid_batch : Array({String, String}), parsed_sigs : Hash(String, FileSignature), errors : Array(LoaderError)) : Nil
+      expanded_paths(paths).each do |path|
+        unless File.file?(path)
+          errors << LoaderError.new(path, nil, nil, "File does not exist")
+          next
+        end
+        source = File.read(path)
+        sig = begin
+          SignatureExtractor.parse(source, path)
+        rescue ex : Crystal::SyntaxException
+          errors << syntax_error(path, ex)
+          next
+        end
+        valid_batch << {path, source}
+        parsed_sigs[path] = sig
+      end
+    end
+
     private def handle_load_all(paths : Array(String)) : Nil
       if @loaded_any || @dirty_active
         emit_need_fresh_repl("reload_all")
@@ -542,21 +577,7 @@ module Garnet::ComponentLoader
       valid_batch = [] of {String, String}
       parsed_sigs = {} of String => FileSignature
 
-      paths.map { |p| File.expand_path(p) }.uniq.sort!.each do |path|
-        unless File.file?(path)
-          errors << LoaderError.new(path, nil, nil, "File does not exist")
-          next
-        end
-        source = File.read(path)
-        sig = begin
-          SignatureExtractor.parse(source, path)
-        rescue ex : Crystal::SyntaxException
-          errors << syntax_error(path, ex)
-          next
-        end
-        valid_batch << {path, source}
-        parsed_sigs[path] = sig
-      end
+      parse_files(paths, valid_batch, parsed_sigs, errors)
 
       unless valid_batch.empty?
         begin
@@ -837,7 +858,7 @@ module Garnet::ComponentLoader
       if msg.empty?
         ex.color = false
         ex.error_trace = false
-        msg = ex.to_s.lines.reverse.find { |l| l.starts_with?("Error:") } || ex.to_s.strip
+        msg = ex.to_s.lines.reverse!.find(&.starts_with?("Error:")) || ex.to_s.strip
       end
       LoaderError.new(
         path: path,
