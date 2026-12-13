@@ -191,9 +191,6 @@ module Garnet::CLI
       end
       bundler = Bundler.new(builder)
       bundler.stage_content(destination)
-      project = builder.project
-      source = project.path(Project::FILENAME)
-      File.write(File.join(destination, Project::FILENAME), Android.runtime_project(File.read(source), builder.target.name))
       Notices.collect(builder.graph.shards, File.join(destination, "Licenses"))
       destination
     end

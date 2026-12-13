@@ -295,9 +295,8 @@ module Garnet::CLI
       output
     end
 
-    # Copies the game's runtime content into *resources*: its assets (staged
-    # with their imported artifacts for this target) and its extra
-    # `resources` files. Shared by macOS bundles and Android APKs.
+    # Copies the game's runtime project, assets and extra resources into
+    # *resources*. Shared by desktop packages and Android APKs.
     #
     # When *pak* is `true` (or `nil` and `project.assets_pak` is enabled),
     # staged assets are packed into `assets.pak` inside *resources*.
@@ -321,6 +320,15 @@ module Garnet::CLI
         destination = File.join(resources, to)
         Dir.mkdir_p(File.dirname(destination))
         copy(project.path(from), destination)
+      end
+      # The loader needs a loose project even when packing or filtering
+      # all source files. Replace any authoring copy from an asset root
+      # of "." so the player never validates build-time source paths.
+      source = project.path(Project::FILENAME)
+      if File.file?(source)
+        Dir.mkdir_p(resources)
+        runtime = Android.runtime_project(File.read(source), @builder.target.name)
+        File.write(File.join(resources, Project::FILENAME), runtime)
       end
     end
 

@@ -155,6 +155,12 @@ importer shards. For example, textures ship as BC7 or ASTC KTX2 under their
 original names, and the game's first import passes them through unchanged.
 Untracked files ship as they are.
 
+The player finds a runtime `garnet.project.json` in `Contents/Resources`.
+Desktop and Android packages write this file after applying the content
+rules, independently of the asset archive. It names the selected target,
+startup scene and staged asset roots. You can leave Crystal source files,
+specs and editor entry points out of the package.
+
 ## Permissions
 
 Games that use a platform permission opt in under `permissions` in
