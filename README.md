@@ -363,6 +363,13 @@ only that profile's modes and plugins.
 
 ## Last good editor and restarts
 
+If the checkout includes [editor-agent](https://github.com/garnet-engine/editor-agent),
+`garnet edit` adds the **Agent** button to Workshop in all modes. This works
+with both generated and custom editor entries. The optional shard is loaded
+only into the editor. Set `GARNET_EDITOR_AGENT=0` to skip it. An installed
+ACP adapter starts only when you send a message. Use trusted adapters and
+projects, especially when enabling real host commands in Build or YOLO.
+
 `garnet edit` compiles the editor into a `staging` directory and moves a
 successful build over the editor executable. A build becomes the last good
 editor (`<executable>.last-good`) once it has run for 5 seconds or exited
