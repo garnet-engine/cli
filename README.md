@@ -326,7 +326,10 @@ Windows 10 or 11 machine without installing the Visual C++ Redistributable.
 A project's `dependencies` name shards without a source. Garnet's own shards
 (`garnet-<name>`, and bindings such as `harfbuzz` or `lib_stb_image`) that
 are not in the checkout or on `GARNET_SHARD_PATH` are fetched from their
-`garnet-engine` repository on GitHub into `.garnet/deps`. Fetched shards
+`garnet-engine` repository on GitHub into `.garnet/deps`. The `kino` facade and
+individual Kino codecs resolve from [kino-cr](https://github.com/kino-cr).
+Set `GARNET_SHARD_PATH` to the local Kino workspace to use your checkouts.
+Explicit Git URLs and local paths take precedence. Fetched shards
 stay at the commit they were cloned at. Run `garnet deps update` to bring
 those that track a branch up to date. Shards pinned to a commit or tag stay
 where they are, and native libraries whose sources changed rebuild on the
