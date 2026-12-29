@@ -38,10 +38,6 @@ module Garnet::CLI
       "gl"            => "gl.cr",
       "glfw"          => "glfw.cr",
       "harfbuzz"      => "harfbuzz.cr",
-      "kino"          => "kino",
-      "kino-aac"      => "kino-aac",
-      "kino-h264"     => "kino-h264",
-      "kino-mp4"      => "kino-mp4",
       "metal"         => "metal.cr",
       "sdl3"          => "sdl3.cr",
       "slang"         => "slang.cr",
@@ -52,7 +48,9 @@ module Garnet::CLI
       "vulkan"        => "vulkan.cr",
     }
 
-    # The `garnet-engine` GitHub repository of the Garnet shard *name*
+    KINO_SHARDS = %w[kino kino-aac kino-aiff kino-alac kino-flac kino-h264 kino-hw kino-mp3 kino-mp4 kino-ogg kino-opus kino-pcm kino-vorbis kino-wav]
+
+    # The GitHub repository of the Garnet shard *name*
     # (`garnet-ui` is `garnet-engine/ui`), or nil for other shards.
     def self.engine_repository(name : String) : String?
       if repository = ENGINE_REPOSITORIES[name]?
@@ -69,14 +67,14 @@ module Garnet::CLI
     end
 
     # The git URL to fetch a remote requirement from, or nil for local ones.
-    # A name-only requirement for a Garnet shard fetches from its
-    # `garnet-engine` repository on GitHub, so projects outside a full Garnet
-    # checkout still resolve the engine's shards.
+    # Name-only projects may use Garnet and standalone Kino shards.
     def remote_url : String?
       if repository = github
         "https://github.com/#{repository}.git"
       elsif url = git
         url
+      elsif name_only? && KINO_SHARDS.includes?(name)
+        "https://github.com/kino-cr/#{name}.git"
       elsif name_only? && (repository = Requirement.engine_repository(name))
         "https://github.com/#{repository}.git"
       end
