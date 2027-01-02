@@ -30,6 +30,23 @@ describe Garnet::CLI::ToolBuilder do
     end
   end
 
+  {% if flag?(:win32) %}
+    # Without a shorter cache the compiler's object files would be over 259
+    # characters here, and the compiler would never return.
+    it "builds targets too deep for a compiler cache in the workspace" do
+      deep = "workspace-in-a-deep-folder"
+      with_tree({
+        "#{deep}/cli/shard.yml"     => shard_yml("garnet-cli"),
+        "#{deep}/tooly/shard.yml"   => "name: tooly\nversion: 0.1.0\ntargets:\n  tooly-run:\n    main: src/main.cr\n",
+        "#{deep}/tooly/src/main.cr" => "exit 6\n",
+      }) do |root|
+        context = Garnet::CLI::Context.new(Garnet::CLI::Workspace.open(File.join(root, deep)), IO::Memory.new)
+        executable = Garnet::CLI::ToolBuilder.new(context).executable("tooly", "tooly-run")
+        Process.run(executable).exit_code.should eq(6)
+      end
+    end
+  {% end %}
+
   it "reports unknown shards and targets" do
     tool_workspace("") do |_root, tools, _log|
       expect_raises(Garnet::CLI::Error, /No shard named missing/) { tools.executable("missing", "x") }

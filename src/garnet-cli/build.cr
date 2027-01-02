@@ -270,7 +270,7 @@ module Garnet::CLI
       roots, ed_entry = editor_inputs
       ed_graph = context.graph(roots)
       context.build_natives(ed_graph)
-      environment = context.environment(ed_graph, File.join(project_state, "cache", "#{target.name}-editor"))
+      environment = context.environment(ed_graph, File.join(project_state, "cache", "#{target.name}-editor"), ed_entry, single_module: release)
       context.output.puts "garnet: building editor for #{project.name} (#{target.name}, #{target.resolved_window_host}, #{release ? "release" : "debug"})"
       args = ["build", ed_entry, "-o", ed_output]
       args << "--release" if release
@@ -360,7 +360,7 @@ module Garnet::CLI
       output = Host.executable(File.expand_path(output || default_output(release)))
       Dir.mkdir_p(File.dirname(output))
       context.build_natives(graph, required: Requires.reachable_shards([entry], graph.shards))
-      environment = context.environment(graph, File.join(project_state, "cache", target.name))
+      environment = context.environment(graph, File.join(project_state, "cache", target.name), entry, single_module: release)
       context.output.puts "garnet: building #{project.name} (#{target.name}, #{variant(release)})"
       started = Time.instant
       transcript = IO::Memory.new
@@ -495,7 +495,7 @@ module Garnet::CLI
       end
       raise Error.new("No specs found. Add \"specs\" to #{Project::FILENAME} or a spec/ directory") if specs.empty?
       context.build_natives(graph)
-      environment = context.environment(graph, File.join(project_state, "cache", "#{target.name}-spec"))
+      environment = context.environment(graph, File.join(project_state, "cache", "#{target.name}-spec"), project.path("spec"), single_module: release)
       return test_with_dwarf_unwind(specs, release, environment) if dwarf_unwind?
       arguments = ["spec"] + specs
       arguments << "--release" if release
@@ -680,7 +680,7 @@ module Garnet::CLI
     # when the compiler reports errors, which go to the context output as
     # JSON (see `Report.compiler_errors`).
     def check(release : Bool) : Nil
-      environment = context.environment(graph, File.join(project_state, "cache", "#{target.name}-check"))
+      environment = context.environment(graph, File.join(project_state, "cache", "#{target.name}-check"), entry, single_module: true)
       if target.ios?
         base = context.base_path
         environment["CRYSTAL_PATH"] = CrystalPath.compute("#{base}:#{base.split(':').last}/lib_c/aarch64-darwin", graph.shards)

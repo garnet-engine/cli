@@ -354,7 +354,7 @@ module Garnet::CLI
         content = @builder.context.shard("garnet-content")
         graph = @builder.context.graph([content])
         tool = File.join(content.dir, "tools", "stage_assets.cr")
-        environment = @builder.context.environment(graph, File.join(@builder.project_state, "cache", "stage-assets"))
+        environment = @builder.context.environment(graph, File.join(@builder.project_state, "cache", "stage-assets"), tool)
         status = Process.run("crystal", ["run", tool, "--", project.path(root), project.path(manifest), resources],
           env: environment, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
         raise Error.new("Staging assets from #{manifest} failed") unless status.success?
@@ -387,7 +387,7 @@ module Garnet::CLI
       File.write(tool, Bundler.stage_tool(requires))
       staged = File.join(Dir.tempdir, "garnet-stage-#{Process.pid}-#{Random::Secure.hex(4)}")
       begin
-        environment = @builder.context.environment(@builder.graph, File.join(@builder.project_state, "cache", "stage-assets"))
+        environment = @builder.context.environment(@builder.graph, File.join(@builder.project_state, "cache", "stage-assets"), tool)
         status = Process.run("crystal", ["run", tool, "--", source, staged, target.platform, target.backend],
           env: environment, output: Process::Redirect::Inherit, error: Process::Redirect::Inherit)
         raise Error.new("Staging the imported assets of #{source} failed") unless status.success?
