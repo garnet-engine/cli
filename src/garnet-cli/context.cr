@@ -180,11 +180,12 @@ module Garnet::CLI
       workspace.shards[name]? || raise Error.new("No shard named #{name} in #{workspace.root}")
     end
 
-    # Build environment for a graph, with `CRYSTAL_CACHE_DIR` defaulting to *cache*.
-    def environment(graph : DependencyGraph, cache : String) : Hash(String, String)
+    # Build environment for compiling *entry* with a graph, with
+    # `CRYSTAL_CACHE_DIR` defaulting to *cache* (see `Host.compiler_cache`).
+    def environment(graph : DependencyGraph, cache : String, entry : String, *, single_module : Bool = false) : Hash(String, String)
       {
         "CRYSTAL_PATH"      => crystal_path(graph),
-        "CRYSTAL_CACHE_DIR" => ENV["CRYSTAL_CACHE_DIR"]? || cache,
+        "CRYSTAL_CACHE_DIR" => Host.compiler_cache(cache, entry, single_module: single_module),
       }
     end
   end

@@ -63,6 +63,46 @@ module Garnet::CLI
       {% end %}
     end
 
+    # The longest path most Win32 file functions accept: `MAX_PATH` without
+    # its terminating null.
+    WINDOWS_PATH_LIMIT = 259
+
+    # The longest file name the compiler writes to its cache: 50 characters
+    # of module name, then `.o0.obj.tmp`.
+    CACHE_FILE_SIZE = 61
+
+    # The same when it compiles the program as a single module:
+    # `_main.o3.obj.tmp`.
+    SINGLE_MODULE_CACHE_FILE_SIZE = 16
+
+    # The `CRYSTAL_CACHE_DIR` for compiling *entry*: *override* when set,
+    # else *cache*.
+    #
+    # The compiler keeps its files in a folder of the cache named after the
+    # whole path of *entry*, so a cache inside the project counts that path
+    # twice. On Windows, when a file goes over the path length limit, the
+    # compiler's code generation threads die and it waits for them forever.
+    # A *cache* too long for *entry* is therefore replaced by a short one in
+    # the user's *local_data*; raises `Error` when that doesn't fit either.
+    # Release builds, cross-compiles and type checks are a *single_module*.
+    def self.compiler_cache(cache : String, entry : String, *, single_module : Bool = false,
+                            override : String? = ENV["CRYSTAL_CACHE_DIR"]?, windows : Bool = WINDOWS, local_data : String? = ENV["LOCALAPPDATA"]?) : String
+      return override || cache unless windows
+      candidates = override ? [override] : [cache]
+      candidates << "#{local_data}\\garnet\\cache\\#{Path.windows(cache).basename}" if local_data && !override
+      file_size = single_module ? SINGLE_MODULE_CACHE_FILE_SIZE : CACHE_FILE_SIZE
+      candidates.find { |candidate| cache_path_size(candidate, entry, file_size) <= WINDOWS_PATH_LIMIT } ||
+        raise Error.new("The path of #{entry} is too long for the Crystal compiler on Windows: its cache files would have " \
+                        "#{cache_path_size(candidates.last, entry, file_size)} characters, over the limit of #{WINDOWS_PATH_LIMIT}. " \
+                        "Move the project to a shorter path#{override ? " or shorten CRYSTAL_CACHE_DIR" : ""}")
+    end
+
+    # The length of the longest path the compiler writes under *cache* when
+    # compiling *entry*, whose `C:\` becomes `C-` in the folder name.
+    private def self.cache_path_size(cache : String, entry : String, file_size : Int32) : Int32
+      cache.to_utf16.size + 1 + (entry.to_utf16.size - 1) + 1 + file_size
+    end
+
     # The installation folder of the newest Visual Studio with the x64 C++
     # tools, from `vswhere.exe`, or `nil` (always `nil` off Windows).
     def self.visual_studio : String?

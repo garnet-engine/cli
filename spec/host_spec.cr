@@ -34,6 +34,27 @@ describe Garnet::CLI::Host do
     end
   end
 
+  it "keeps the compiler's cache within the Windows path length limit" do
+    inside = "C:\\projects\\" + "g" * 60 + "\\.garnet\\cache\\desktop"
+    local = "C:\\Users\\me\\AppData\\Local"
+    # The longest path is the cache, `\\`, the entry (one shorter as a folder name), `\\` and 61 characters.
+    entry = "C:\\" + "a" * (259 - 61 - 1 - inside.size - 3)
+    cache = ->(path : String, source : String) { Garnet::CLI::Host.compiler_cache(path, source, override: nil, windows: true, local_data: local) }
+    cache.call(inside, entry).should eq inside
+    cache.call(inside, entry + "a").should eq "#{local}\\garnet\\cache\\desktop"
+    Garnet::CLI::Host.compiler_cache(inside, entry + "a", single_module: true, override: nil, windows: true, local_data: local).should eq inside
+    Garnet::CLI::Host.compiler_cache(inside, entry + "a", override: nil, windows: false, local_data: local).should eq inside
+    expect_raises(Garnet::CLI::Error, /too long for the Crystal compiler on Windows.*shorter path\z/) { cache.call(inside, entry + "a" * 100) }
+  end
+
+  it "uses CRYSTAL_CACHE_DIR when it is set and short enough" do
+    Garnet::CLI::Host.compiler_cache("C:\\game\\cache", "C:\\game\\main.cr", override: "D:\\c", windows: true).should eq "D:\\c"
+    Garnet::CLI::Host.compiler_cache("/game/cache", "/game/main.cr", override: "/c", windows: false).should eq "/c"
+    expect_raises(Garnet::CLI::Error, /shorten CRYSTAL_CACHE_DIR/) do
+      Garnet::CLI::Host.compiler_cache("C:\\game\\cache", "C:\\game\\main.cr", override: "D:\\" + "c" * 200, windows: true)
+    end
+  end
+
   it "runs commands through the host shell" do
     with_tree({"dir/x" => ""}) do |root|
       output = IO::Memory.new
