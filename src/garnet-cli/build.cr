@@ -542,7 +542,7 @@ module Garnet::CLI
     # for Emscripten. Works for shards fetched outside the checkout too.
     def web_environment : Hash(String, String)
       environment = {"GARNET_WEB_CRYSTAL_PATH" => context.crystal_path(graph)}
-      {"garnet-audio" => "AUDIO", "garnet-physics" => "PHYSICS", "garnet-physics3d" => "PHYSICS3D"}.each do |shard, key|
+      {"kino-device" => "AUDIO", "garnet-physics" => "PHYSICS", "garnet-physics3d" => "PHYSICS3D"}.each do |shard, key|
         graph.shards.find(&.name.==(shard)).try { |found| environment["GARNET_WEB_#{key}_DIR"] = found.dir }
       end
       environment

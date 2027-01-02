@@ -169,6 +169,21 @@ describe Garnet::CLI::Project do
     FileUtils.rm_rf(dir) if dir
   end
 
+  it "passes the transitive Kino device bridge to web builds" do
+    with_tree({
+      "cli/shard.yml"            => shard_yml("garnet-cli"),
+      "audio/shard.yml"          => shard_yml("garnet-audio", {"kino-device" => "path: ../device"}),
+      "device/shard.yml"         => shard_yml("kino-device"),
+      "game/garnet.project.json" => %({"schema":1,"name":"Kite","app_id":"org.example.kite","entry":"web.cr","dependencies":["garnet-audio"],"targets":{"browser":{"platform":"web"}}}),
+      "game/web.cr"              => "",
+    }) do |root|
+      context = Garnet::CLI::Context.new(Garnet::CLI::Workspace.new(root))
+      project = Garnet::CLI::Project.load(File.join(root, "game"))
+      builder = Garnet::CLI::Builder.new(project, "browser", context)
+      builder.web_environment["GARNET_WEB_AUDIO_DIR"].should eq(File.join(root, "device"))
+    end
+  end
+
   it "rejects an unknown target name" do
     expect_raises(Garnet::CLI::Error, /no target "web"/) { parse(VALID).target("web") }
   end
