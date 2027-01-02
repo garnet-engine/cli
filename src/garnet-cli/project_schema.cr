@@ -13,7 +13,7 @@ module Garnet::CLI
       JSON.parse(JSON.build do |json|
         json.object do
           json.field "$schema", DIALECT
-          json.field "$id", "https://garnet-engine.dev/schemas/garnet.project.json"
+          json.field "$id", "https://garnet-engine.org/schemas/garnet.project.json"
           json.field "title", "Garnet project"
           json.field "type", "object"
           json.field "required", %w[schema name app_id targets]
