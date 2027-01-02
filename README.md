@@ -200,6 +200,7 @@ A target with `"platform": "web"` builds the game for browsers
         "preload": ["assets/characters@/assets/characters", "web/fonts@/fonts"]}
 ```
 
+- For games using audio, the CLI passes the resolved `kino-device` directory to Emscripten so the Web Audio bridge matches the Crystal bindings.
 - `garnet build --target web [--release]` writes `index.html`, the
   `.wasm` and the bundled files into `.garnet/build/<target>-<mode>/` (or
   `-o DIR`). Serve the folder over HTTP to play.
