@@ -333,7 +333,8 @@ A project's `dependencies` name shards without a source. Garnet's own shards
 (`garnet-<name>`, and bindings such as `harfbuzz` or `lib_stb_image`) that
 are not in the checkout or on `GARNET_SHARD_PATH` are fetched from their
 `garnet-engine` repository on GitHub into `.garnet/deps`. The `kino` facade and
-individual Kino codecs resolve from [kino-cr](https://github.com/kino-cr).
+individual Kino codecs resolve from [kino-cr](https://github.com/kino-cr), and
+`tree-sitter` from [Qard/tree-sitter.cr](https://github.com/Qard/tree-sitter.cr).
 Set `GARNET_SHARD_PATH` to the local Kino workspace to use your checkouts.
 Explicit Git URLs and local paths take precedence. Fetched shards
 stay at the commit they were cloned at. Run `garnet deps update` to bring
