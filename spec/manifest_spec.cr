@@ -40,6 +40,11 @@ describe Garnet::CLI::ShardManifest do
     Garnet::CLI::Requirement.new("garnet-ui", git: "https://example.com/ui.git").remote_url.should eq "https://example.com/ui.git"
   end
 
+  it "fetches tree-sitter from its own repository" do
+    Garnet::CLI::Requirement.new("tree-sitter").remote_url.should eq "https://github.com/Qard/tree-sitter.cr.git"
+    Garnet::CLI::Requirement.new("tree-sitter", path: "../tree-sitter.cr").remote_url.should be_nil
+  end
+
   it "resolves Kino codecs independently and honors explicit sources" do
     %w[kino kino-aac kino-aiff kino-alac kino-flac kino-h264 kino-hw kino-mp3 kino-mp4 kino-ogg kino-opus kino-pcm kino-vorbis kino-wav].each do |name|
       Garnet::CLI::Requirement.new(name).remote_url.should eq "https://github.com/kino-cr/#{name}.git"

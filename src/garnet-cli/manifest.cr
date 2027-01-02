@@ -43,18 +43,25 @@ module Garnet::CLI
       "slang"         => "slang.cr",
       "spirv"         => "spirv.cr",
       "spirv_cross"   => "spirv-cross.cr",
-      "tree-sitter"   => "tree-sitter.cr",
       "unibreak"      => "unibreak.cr",
       "vulkan"        => "vulkan.cr",
+    }
+
+    # Shards used by Garnet which live outside of `garnet-engine`.
+    EXTERNAL_REPOSITORIES = {
+      "tree-sitter" => "Qard/tree-sitter.cr",
     }
 
     KINO_SHARDS = %w[kino kino-aac kino-aiff kino-alac kino-flac kino-h264 kino-hw kino-mp3 kino-mp4 kino-ogg kino-opus kino-pcm kino-vorbis kino-wav]
 
     # The GitHub repository of the Garnet shard *name*
-    # (`garnet-ui` is `garnet-engine/ui`), or nil for other shards.
+    # (`garnet-ui` is `garnet-engine/ui`), or of a shard it uses, or nil for
+    # other shards.
     def self.engine_repository(name : String) : String?
       if repository = ENGINE_REPOSITORIES[name]?
         "garnet-engine/#{repository}"
+      elsif repository = EXTERNAL_REPOSITORIES[name]?
+        repository
       elsif name.starts_with?("garnet-") && name.size > 7
         "garnet-engine/#{name.lchop("garnet-")}"
       end
