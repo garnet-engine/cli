@@ -481,7 +481,7 @@ module Garnet::CLI
       JSON.parse(JSON.build do |json|
         json.object do
           json.field "$schema", "https://json-schema.org/draft/2020-12/schema"
-          json.field "$id", "https://garnet-engine.dev/schemas/build-profile.json"
+          json.field "$id", "https://garnet-engine.org/schemas/build-profile.json"
           json.field "title", "Garnet build profile"
           json.field "type", "object"
           json.field "required", ["target"]
