@@ -28,9 +28,10 @@ module Garnet::CLI
       return output if File::Info.executable?(output) && File.file?(stamp) && File.read(stamp) == signature
       Dir.mkdir_p(dir)
       @context.output.puts "garnet: building #{target} from #{shard_name}"
-      arguments = ["build", Path[shard.dir, main].normalize.to_s, "-o", output]
+      entry = Path[shard.dir, main].normalize.to_s
+      arguments = ["build", entry, "-o", output]
       Builder.host_link_flags.each { |flag| arguments << "--link-flags=#{flag}" }
-      environment = @context.environment(graph, File.join(@context.state_dir, "crystal-cache", "tools", shard_name))
+      environment = @context.environment(graph, File.join(@context.state_dir, "crystal-cache", "tools", shard_name), entry)
       status = run_crystal_build(arguments, environment, dir, shard.dir)
       raise Error.new("Building #{target} failed (exit #{status.exit_code? || "signal"})") unless status.success?
       File.write(stamp, signature)

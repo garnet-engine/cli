@@ -324,6 +324,11 @@ folder (`VCToolsRedistDir`, or `VC\Redist\MSVC\<version>`). Microsoft
 supports this app-local copy, so the folder can be zipped and run on another
 Windows 10 or 11 machine without installing the Visual C++ Redistributable.
 
+Crystal for Windows cannot write files whose path is longer than 259
+characters. When a project's path is too long for the compiler cache in its
+`.garnet` folder, the CLI keeps that cache in `%LOCALAPPDATA%\garnet\cache`
+instead, and it stops with an error when the path is too long even for that.
+
 A project's `dependencies` name shards without a source. Garnet's own shards
 (`garnet-<name>`, and bindings such as `harfbuzz` or `lib_stb_image`) that
 are not in the checkout or on `GARNET_SHARD_PATH` are fetched from their

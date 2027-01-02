@@ -136,7 +136,7 @@ module Garnet::CLI
 
     # Cross-compiles the game and returns the object file.
     private def compile(work : String, release : Bool) : String
-      environment = builder.context.environment(builder.graph, File.join(builder.project_state, "cache", target.name))
+      environment = builder.context.environment(builder.graph, File.join(builder.project_state, "cache", target.name), builder.entry, single_module: true)
       object = File.join(work, project.executable)
       arguments = Android.crystal_arguments(builder.entry, object, target, release, builder.build_flags)
       if Host::WINDOWS
